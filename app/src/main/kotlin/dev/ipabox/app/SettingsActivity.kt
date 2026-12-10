@@ -80,7 +80,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /**
- * Container settings, runtime power-off, graphics/performance toggles, diagnostics ZIP export,
+ * Container settings, graphics/performance toggles, diagnostics ZIP export,
  * and GPL-3.0-or-later attribution screen built with Jetpack Compose Material 3.
  */
 class SettingsActivity : ComponentActivity() {
@@ -230,7 +230,6 @@ private fun SettingsScreen(
         ) {
             when (page) {
                 SettingsActivity.Page.MAIN -> {
-                    var running by remember { mutableStateOf(false) }
                     var keepAlive by remember { mutableStateOf(ContainerSettings.isKeepAliveEnabled(context)) }
                     var storageStats by remember { mutableStateOf<AppRegistry.StorageStats?>(null) }
                     var gpuEnabled by remember { mutableStateOf(ContainerSettings.isGpuEnabled(context)) }
@@ -271,11 +270,9 @@ private fun SettingsScreen(
                     }
 
                     LaunchedEffect(Unit) {
-                        val (isUp, stats) = withContext(Dispatchers.IO) {
-                            Kernel.isRunning() to AppRegistry.computeStorageStats(appContext)
+                        storageStats = withContext(Dispatchers.IO) {
+                            AppRegistry.computeStorageStats(appContext)
                         }
-                        running = isUp
-                        storageStats = stats
                         if (ContainerSettings.isDevBridgeEnabled(context) && !DevBridgeService.isRunning()) {
                             DevBridgeService.start(context)
                             delay(250)
@@ -286,54 +283,6 @@ private fun SettingsScreen(
 
                     SettingsSectionLabel(stringResource(R.string.settings_runtime_group))
                     SettingsGroupCard {
-                        val modeLabel = stringResource(
-                            if (gpuEnabled) R.string.container_mode_gpu else R.string.container_mode_cpu,
-                        )
-                        SettingsClickRow(
-                            title = stringResource(R.string.settings_status_label),
-                            detail = stringResource(
-                                if (running) R.string.container_running else R.string.container_stopped,
-                                modeLabel,
-                            ),
-                            onClick = {
-                                scope.launch {
-                                    running = withContext(Dispatchers.IO) { Kernel.isRunning() }
-                                }
-                            },
-                        )
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-                        if (running) {
-                            SettingsClickRow(
-                                title = stringResource(R.string.settings_power_off),
-                                detail = stringResource(R.string.settings_power_off_detail),
-                                onClick = {
-                                    Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
-                                    scope.launch(Dispatchers.IO) {
-                                        Kernel.shutdown()
-                                        val nowRunning = Kernel.isRunning()
-                                        withContext(Dispatchers.Main) { running = nowRunning }
-                                    }
-                                },
-                            )
-                        } else {
-                            SettingsClickRow(
-                                title = stringResource(R.string.btn_start_container),
-                                detail = stringResource(R.string.settings_start_container_detail),
-                                onClick = {
-                                    Toast.makeText(context, R.string.container_starting, Toast.LENGTH_SHORT).show()
-                                    scope.launch(Dispatchers.IO) {
-                                        val state = Kernel.boot(appContext)
-                                        val nowRunning = Kernel.isRunning()
-                                        withContext(Dispatchers.Main) {
-                                            running = nowRunning
-                                            val msg = if (state == Kernel.State.FAILED) R.string.status_failed else R.string.container_started
-                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                         SettingsSwitchRow(
                             title = stringResource(R.string.settings_keep_alive),
                             detail = stringResource(R.string.settings_keep_alive_detail),
@@ -347,7 +296,9 @@ private fun SettingsScreen(
                                     ) {
                                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
-                                    if (running) ContainerKeepAliveService.start(context)
+                                    scope.launch(Dispatchers.IO) {
+                                        if (Kernel.isRunning()) ContainerKeepAliveService.start(appContext)
+                                    }
                                 } else {
                                     ContainerKeepAliveService.stop(context)
                                 }
