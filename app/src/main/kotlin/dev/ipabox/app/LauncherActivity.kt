@@ -37,9 +37,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
-import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
@@ -61,6 +64,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,8 +93,8 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * IpaBox Route-3 Android container home implemented with Jetpack Compose Material 3.
- * Uses standard launch mode so switching to background never clears SetupActivity or ContainerActivity.
+ * Pure Route-3 iOS app container manager built with Jetpack Compose Material 3:
+ * IPA import/install, container start/stop, per-app launch/pin/clear-data/uninstall.
  */
 class LauncherActivity : ComponentActivity() {
     private val refreshSignal = mutableIntStateOf(0)
@@ -130,12 +134,7 @@ class LauncherActivity : ComponentActivity() {
         val action = incoming.action
         if (IpaInstaller.ACTION == action) {
             setIntent(Intent())
-            IpaInstaller.handle(this, incoming) {
-                runOnUiThread {
-                    refreshSignal.intValue++
-                    startActivity(Intent(this, ContainerActivity::class.java))
-                }
-            }
+            handleIpaInstall(incoming)
         } else if (HomeShortcuts.ACTION_LAUNCH_APP == action) {
             val bundleId = incoming.getStringExtra(ContainerActivity.EXTRA_BUNDLE_ID)
             val appName = incoming.getStringExtra(ContainerActivity.EXTRA_APP_NAME)
@@ -150,14 +149,36 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    internal fun handleIpaInstall(installIntent: Intent) {
+        val appCtx = applicationContext
+        IpaInstaller.handle(this, installIntent) {
+            val bootState = Kernel.boot(appCtx)
+            runOnUiThread {
+                val msg = if (bootState == Kernel.State.FAILED) R.string.status_failed else R.string.ipa_installed_bg
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshSignal.intValue++
+            }
+            for (delayMs in longArrayOf(2000L, 3000L, 5000L)) {
+                try {
+                    Thread.sleep(delayMs)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                runOnUiThread { refreshSignal.intValue++ }
+            }
+        }
+    }
+
     private fun versionName(): String {
         return try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.2.0"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0.2.1"
         } catch (_: PackageManager.NameNotFoundException) {
-            "0.2.0"
+            "0.2.1"
         }
     }
 }
+
+private enum class AppConfirmAction { CLEAR_DATA, UNINSTALL }
 
 private data class LauncherSnapshot(
     val loaded: Boolean = false,
@@ -165,7 +186,6 @@ private data class LauncherSnapshot(
     val running: Boolean = false,
     val gpuEnabled: Boolean = true,
     val userApps: List<AppRegistry.AppInfo> = emptyList(),
-    val sysApps: List<AppRegistry.AppInfo> = emptyList(),
 )
 
 private fun launchIosApp(context: Context, bundleId: String, displayName: String) {
@@ -198,6 +218,7 @@ private fun LauncherScreen(
     var state by remember { mutableStateOf(LauncherSnapshot()) }
     var resumeCount by remember { mutableIntStateOf(0) }
     var selectedAppMenu by remember { mutableStateOf<AppRegistry.AppInfo?>(null) }
+    var pendingConfirm by remember { mutableStateOf<Pair<AppRegistry.AppInfo, AppConfirmAction>?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -209,15 +230,14 @@ private fun LauncherScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    androidx.compose.runtime.LaunchedEffect(resumeCount, refreshTick) {
+    LaunchedEffect(resumeCount, refreshTick) {
         val next = withContext(Dispatchers.IO) {
             val setupNeeded = Setup.needed(appContext)
             val running = !setupNeeded && Kernel.isRunning()
             val gpu = ContainerSettings.isGpuEnabled(appContext)
             val userApps = if (setupNeeded) emptyList() else AppRegistry.scanUserApps(appContext)
-            val sysApps = if (setupNeeded) emptyList() else AppRegistry.scanSystemApps(appContext)
             if (!setupNeeded) {
-                HomeShortcuts.syncShortcuts(appContext, userApps, sysApps)
+                HomeShortcuts.syncShortcuts(appContext, userApps, emptyList())
             }
             LauncherSnapshot(
                 loaded = true,
@@ -225,7 +245,6 @@ private fun LauncherScreen(
                 running = running,
                 gpuEnabled = gpu,
                 userApps = userApps,
-                sysApps = sysApps,
             )
         }
         state = next
@@ -245,13 +264,11 @@ private fun LauncherScreen(
             context.getString(R.string.ipa_installing, name ?: "IPA"),
             Toast.LENGTH_SHORT,
         ).show()
-        val inst = Intent(context, ContainerActivity::class.java)
-            .setAction(IpaInstaller.ACTION)
-            .apply {
-                clipData = ClipData.newRawUri(null, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-        context.startActivity(inst)
+        val inst = Intent(IpaInstaller.ACTION).apply {
+            clipData = ClipData.newRawUri(null, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        activity.handleIpaInstall(inst)
     }
 
     Scaffold(
@@ -300,8 +317,18 @@ private fun LauncherScreen(
                 ContainerStatusCard(
                     state = state,
                     onImportIpa = { pickIpaLauncher.launch(arrayOf("*/*")) },
-                    onOpenDesktop = { context.startActivity(Intent(context, ContainerActivity::class.java)) },
-                    onPowerOff = {
+                    onStartContainer = {
+                        Toast.makeText(context, R.string.container_starting, Toast.LENGTH_SHORT).show()
+                        scope.launch(Dispatchers.IO) {
+                            val result = Kernel.boot(appContext)
+                            withContext(Dispatchers.Main) {
+                                val msg = if (result == Kernel.State.FAILED) R.string.status_failed else R.string.container_started
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                onTriggerRefresh()
+                            }
+                        }
+                    },
+                    onStopContainer = {
                         Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
                             Kernel.shutdown()
@@ -333,21 +360,7 @@ private fun LauncherScreen(
                             app = app,
                             onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
                             onPinHome = { HomeShortcuts.pinToHomeScreen(activity, app) },
-                            onLongClick = { selectedAppMenu = app },
-                        )
-                    }
-                }
-
-                if (state.sysApps.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SectionHeader(stringResource(R.string.section_system_apps))
-                    }
-                    items(state.sysApps, key = { "sys_${it.bundleId}" }) { app ->
-                        IosAppCard(
-                            app = app,
-                            onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
-                            onPinHome = { HomeShortcuts.pinToHomeScreen(activity, app) },
-                            onLongClick = { selectedAppMenu = app },
+                            onManage = { selectedAppMenu = app },
                         )
                     }
                 }
@@ -356,7 +369,11 @@ private fun LauncherScreen(
     }
 
     selectedAppMenu?.let { app ->
-        val canUninstall = !app.system && ContainerBridge.hasDirectLaunchDaemon(context)
+        var dataBytes by remember(app.bundleId) { mutableStateOf<Long?>(null) }
+        LaunchedEffect(app.bundleId) {
+            dataBytes = withContext(Dispatchers.IO) { AppRegistry.dataSize(appContext, app.bundleId) }
+        }
+
         AlertDialog(
             onDismissRequest = { selectedAppMenu = null },
             title = {
@@ -375,6 +392,10 @@ private fun LauncherScreen(
                                 append('\n')
                                 append(stringResource(R.string.app_info_version, app.version))
                             }
+                            dataBytes?.let { bytes ->
+                                append('\n')
+                                append(stringResource(R.string.app_data_size, Setup.bytes(bytes)))
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -387,6 +408,12 @@ private fun LauncherScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.app_launch))
                     }
                     FilledTonalButton(
@@ -404,28 +431,39 @@ private fun LauncherScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.app_pin_home_detail))
                     }
-                    if (canUninstall) {
-                        OutlinedButton(
-                            onClick = {
-                                selectedAppMenu = null
-                                scope.launch(Dispatchers.IO) {
-                                    ContainerBridge.requestUninstall(appContext, app.bundleId)
-                                    withContext(Dispatchers.Main) {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.app_uninstalled, app.displayName),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.app_uninstall),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
+                    OutlinedButton(
+                        onClick = {
+                            selectedAppMenu = null
+                            pendingConfirm = app to AppConfirmAction.CLEAR_DATA
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.app_clear_data))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            selectedAppMenu = null
+                            pendingConfirm = app to AppConfirmAction.UNINSTALL
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.app_uninstall),
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             },
@@ -437,14 +475,61 @@ private fun LauncherScreen(
             },
         )
     }
+
+    pendingConfirm?.let { (target, action) ->
+        val isUninstall = action == AppConfirmAction.UNINSTALL
+        AlertDialog(
+            onDismissRequest = { pendingConfirm = null },
+            title = {
+                Text(stringResource(if (isUninstall) R.string.app_uninstall else R.string.app_clear_data))
+            },
+            text = {
+                Text(
+                    stringResource(
+                        if (isUninstall) R.string.app_uninstall_confirm else R.string.app_clear_data_confirm,
+                        target.displayName,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingConfirm = null
+                        scope.launch(Dispatchers.IO) {
+                            if (isUninstall) {
+                                AppRegistry.uninstallApp(appContext, target)
+                            } else {
+                                AppRegistry.clearAppData(appContext, target.bundleId)
+                            }
+                            withContext(Dispatchers.Main) {
+                                val toastText = context.getString(
+                                    if (isUninstall) R.string.app_uninstalled_done else R.string.app_data_cleared,
+                                    target.displayName,
+                                )
+                                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                                onTriggerRefresh()
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConfirm = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun ContainerStatusCard(
     state: LauncherSnapshot,
     onImportIpa: () -> Unit,
-    onOpenDesktop: () -> Unit,
-    onPowerOff: () -> Unit,
+    onStartContainer: () -> Unit,
+    onStopContainer: () -> Unit,
 ) {
     val statusColors = IpaBoxThemeTokens.status
     val modeLabel = stringResource(
@@ -509,42 +594,44 @@ private fun ContainerStatusCard(
                         )
                     }
 
-                    FilledTonalButton(
-                        onClick = onOpenDesktop,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DesktopWindows,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_open_desktop),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                if (state.running) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onPowerOff,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.PowerSettingsNew,
-                            contentDescription = null,
-                            tint = statusColors.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.btn_stop_container),
-                            color = statusColors.error,
-                        )
+                    if (state.running) {
+                        OutlinedButton(
+                            onClick = onStopContainer,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PowerSettingsNew,
+                                contentDescription = null,
+                                tint = statusColors.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_stop_container),
+                                color = statusColors.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onStartContainer,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.btn_start_container),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -627,7 +714,7 @@ private fun IosAppCard(
     app: AppRegistry.AppInfo,
     onLaunch: () -> Unit,
     onPinHome: () -> Unit,
-    onLongClick: () -> Unit,
+    onManage: () -> Unit,
 ) {
     ElevatedCard(
         colors = CardDefaults.elevatedCardColors(
@@ -641,7 +728,7 @@ private fun IosAppCard(
                 .clip(MaterialTheme.shapes.medium)
                 .combinedClickable(
                     onClick = onLaunch,
-                    onLongClick = onLongClick,
+                    onLongClick = onManage,
                 )
                 .padding(12.dp),
         ) {
@@ -692,7 +779,7 @@ private fun IosAppCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -708,6 +795,18 @@ private fun IosAppCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                IconButton(
+                    onClick = onManage,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = stringResource(R.string.app_more_actions),
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

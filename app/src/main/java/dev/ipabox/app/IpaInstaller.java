@@ -95,7 +95,6 @@ final class IpaInstaller {
             return false;
         }
         wake(new File(inbox, ".wake"));
-        toast(c, c.getString(R.string.ipa_installed_notice, name));
         return true;
     }
 

@@ -35,10 +35,10 @@ public final class InstallActivity extends Activity {
             else clip.addItem(new ClipData.Item(u));
         }
         if (clip == null) return;
-        Intent i = new Intent(this, ContainerActivity.class)
+        Intent i = new Intent(this, LauncherActivity.class)
                 .setAction(IpaInstaller.ACTION)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_GRANT_READ_URI_PERMISSION);
         i.setClipData(clip);
         try {
             startActivity(i);

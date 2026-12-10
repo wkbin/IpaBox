@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -19,19 +20,24 @@ import java.util.Map;
  * Scans installed user IPA apps (MCM bundle containers) and core system apps from the container root.
  */
 final class AppRegistry {
+    private static final String MCM_META = ".com.apple.mobile_container_manager.metadata.plist";
+
     static final class AppInfo {
         final String bundleId;
         final String displayName;
         final String version;
         final File bundleDir;
+        final File containerDir;
         final Bitmap icon;
         final boolean system;
 
-        AppInfo(String bundleId, String displayName, String version, File bundleDir, Bitmap icon, boolean system) {
+        AppInfo(String bundleId, String displayName, String version, File bundleDir, File containerDir,
+                Bitmap icon, boolean system) {
             this.bundleId = bundleId;
             this.displayName = displayName;
             this.version = version;
             this.bundleDir = bundleDir;
+            this.containerDir = containerDir;
             this.icon = icon;
             this.system = system;
         }
@@ -50,7 +56,7 @@ final class AppRegistry {
             if (items == null) continue;
             for (File item : items) {
                 if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
-                AppInfo info = readApp(item, false);
+                AppInfo info = readApp(item, containerDir, false);
                 if (info != null) apps.add(info);
             }
         }
@@ -73,14 +79,143 @@ final class AppRegistry {
         );
         for (File item : items) {
             if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
-            AppInfo info = readApp(item, true);
+            AppInfo info = readApp(item, item, true);
             if (info != null && preferred.contains(info.bundleId)) apps.add(info);
         }
         Collections.sort(apps, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));
         return apps;
     }
 
-    private static AppInfo readApp(File appDir, boolean system) {
+    static File findDataContainer(Context c, String bundleId) {
+        if (bundleId == null || bundleId.isEmpty()) return null;
+        File dataRoot = new File(Kernel.home(c), "root/private/var/mobile/Containers/Data/Application");
+        File[] dirs = dataRoot.listFiles();
+        if (dirs == null) return null;
+        for (File dir : dirs) {
+            if (!dir.isDirectory()) continue;
+            File meta = new File(dir, MCM_META);
+            if (!meta.isFile()) continue;
+            try {
+                Map<String, Object> map = BinaryPlist.parse(meta);
+                if (bundleId.equals(BinaryPlist.getString(map, "MCMMetadataIdentifier"))) {
+                    return dir;
+                }
+            } catch (IOException | RuntimeException ignored) { }
+        }
+        return null;
+    }
+
+    static long dataSize(Context c, String bundleId) {
+        File dataDir = findDataContainer(c, bundleId);
+        if (dataDir == null || !dataDir.isDirectory()) return 0L;
+        File[] children = dataDir.listFiles();
+        if (children == null) return 0L;
+        long total = 0L;
+        for (File child : children) {
+            if (MCM_META.equals(child.getName())) continue;
+            total += dirSize(child);
+        }
+        return total;
+    }
+
+    static boolean clearAppData(Context c, String bundleId) {
+        File dataDir = findDataContainer(c, bundleId);
+        if (dataDir == null) return true;
+        File expectedRoot = new File(Kernel.home(c), "root/private/var/mobile/Containers/Data/Application");
+        if (!hasCanonicalParent(dataDir, expectedRoot)) return false;
+        File[] children = dataDir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (MCM_META.equals(child.getName())) continue;
+                deleteRecursively(child);
+            }
+        }
+        for (String sub : new String[] {"Documents", "Library/Caches", "Library/Preferences", "tmp"}) {
+            new File(dataDir, sub).mkdirs();
+        }
+        return true;
+    }
+
+    static boolean uninstallApp(Context c, AppInfo app) {
+        if (app == null || app.system) return false;
+        boolean hasDaemon = ContainerBridge.hasDirectLaunchDaemon(c);
+        if (hasDaemon && Kernel.isRunning()) {
+            ContainerBridge.requestUninstall(c, app.bundleId);
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        File bundleRoot = new File(Kernel.home(c), "root/private/var/containers/Bundle/Application");
+        if (app.containerDir != null && app.containerDir.exists() && hasCanonicalParent(app.containerDir, bundleRoot)) {
+            if (Kernel.isRunning() && !hasDaemon) {
+                Kernel.shutdown();
+            }
+            deleteRecursively(app.containerDir);
+        }
+        File dataRoot = new File(Kernel.home(c), "root/private/var/mobile/Containers/Data/Application");
+        File dataDir = findDataContainer(c, app.bundleId);
+        if (dataDir != null && dataDir.exists() && hasCanonicalParent(dataDir, dataRoot)) {
+            deleteRecursively(dataDir);
+        }
+        return true;
+    }
+
+    static long clearContainerCache(Context c) {
+        long freed = 0L;
+        File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
+        File[] inboxFiles = inbox.listFiles();
+        if (inboxFiles != null) {
+            for (File f : inboxFiles) {
+                if (f.getName().endsWith(".part")) {
+                    freed += dirSize(f);
+                    deleteRecursively(f);
+                }
+            }
+        }
+        File home = Kernel.home(c);
+        for (String name : new String[] {"gpu-cache", "reims-cache", "shader-cache", "vk-pipeline-cache"}) {
+            File cache = new File(home, name);
+            if (cache.exists()) {
+                freed += dirSize(cache);
+                deleteRecursively(cache);
+            }
+        }
+        return freed;
+    }
+
+    private static boolean hasCanonicalParent(File child, File expectedParent) {
+        try {
+            File parent = child.getCanonicalFile().getParentFile();
+            return parent != null && parent.equals(expectedParent.getCanonicalFile());
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static long dirSize(File f) {
+        if (f == null || !f.exists() || Files.isSymbolicLink(f.toPath())) return 0L;
+        if (f.isFile()) return f.length();
+        File[] children = f.listFiles();
+        if (children == null) return 0L;
+        long total = 0L;
+        for (File child : children) total += dirSize(child);
+        return total;
+    }
+
+    private static void deleteRecursively(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursively(child);
+            }
+        }
+        f.delete();
+    }
+
+    private static AppInfo readApp(File appDir, File containerDir, boolean system) {
         File plist = new File(appDir, "Info.plist");
         if (!plist.isFile()) return null;
         try {
@@ -94,7 +229,7 @@ final class AppRegistry {
             if (version == null || version.isEmpty()) version = BinaryPlist.getString(map, "CFBundleVersion");
             if (version == null) version = "";
             Bitmap icon = loadIcon(appDir, BinaryPlist.getFirstIconName(map));
-            return new AppInfo(bundleId, displayName, version, appDir, icon, system);
+            return new AppInfo(bundleId, displayName, version, appDir, containerDir, icon, system);
         } catch (IOException | RuntimeException e) {
             return null;
         }

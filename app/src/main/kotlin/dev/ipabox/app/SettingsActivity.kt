@@ -248,15 +248,51 @@ private fun SettingsScreen(
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        if (running) {
+                            SettingsClickRow(
+                                title = stringResource(R.string.settings_power_off),
+                                detail = stringResource(R.string.settings_power_off_detail),
+                                onClick = {
+                                    Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
+                                    scope.launch(Dispatchers.IO) {
+                                        Kernel.shutdown()
+                                        val nowRunning = Kernel.isRunning()
+                                        withContext(Dispatchers.Main) { running = nowRunning }
+                                    }
+                                },
+                            )
+                        } else {
+                            SettingsClickRow(
+                                title = stringResource(R.string.btn_start_container),
+                                detail = stringResource(R.string.settings_start_container_detail),
+                                onClick = {
+                                    Toast.makeText(context, R.string.container_starting, Toast.LENGTH_SHORT).show()
+                                    scope.launch(Dispatchers.IO) {
+                                        val state = Kernel.boot(appContext)
+                                        val nowRunning = Kernel.isRunning()
+                                        withContext(Dispatchers.Main) {
+                                            running = nowRunning
+                                            val msg = if (state == Kernel.State.FAILED) R.string.status_failed else R.string.container_started
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                         SettingsClickRow(
-                            title = stringResource(R.string.settings_power_off),
-                            detail = stringResource(R.string.settings_power_off_detail),
+                            title = stringResource(R.string.settings_clear_cache),
+                            detail = stringResource(R.string.settings_clear_cache_detail),
                             onClick = {
-                                Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
                                 scope.launch(Dispatchers.IO) {
-                                    Kernel.shutdown()
-                                    val nowRunning = Kernel.isRunning()
-                                    withContext(Dispatchers.Main) { running = nowRunning }
+                                    val freed = AppRegistry.clearContainerCache(appContext)
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.settings_cache_cleared, Setup.bytes(freed)),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                                 }
                             },
                         )
