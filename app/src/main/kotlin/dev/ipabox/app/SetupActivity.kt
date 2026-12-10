@@ -1,0 +1,938 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.ipabox.app
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ipabox.app.ui.theme.IpaBoxTheme
+import dev.ipabox.app.ui.theme.IpaBoxThemeTokens
+import dev.ipabox.app.ui.theme.htmlStringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+/**
+ * First-run setup wizard built with Jetpack Compose Material 3.
+ * Persists the current step across configuration changes and background/foreground switches.
+ */
+class SetupActivity : ComponentActivity() {
+    enum class Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, FIRST_BOOT }
+
+    companion object {
+        private var cachedGpu: GpuHost.Probe? = null
+        private var probingGpu = false
+
+        @JvmStatic
+        fun installStep(c: Context): String {
+            val step = FirmwareInstall.stepName() ?: return c.getString(R.string.install_starting)
+            return when (step) {
+                "system" -> c.getString(R.string.install_system)
+                "cryptex" -> c.getString(R.string.install_cryptex)
+                "cache" -> c.getString(R.string.install_cache)
+                "registry" -> c.getString(R.string.install_registry)
+                else -> c.getString(R.string.install_data)
+            }
+        }
+    }
+
+    private val currentStep = mutableStateOf(Step.WELCOME)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        currentStep.value = resolveInitialStep(savedInstanceState)
+        Setup.saveStep(this, currentStep.value.name)
+
+        setContent {
+            IpaBoxTheme {
+                SetupScreen(
+                    step = currentStep.value,
+                    onGoStep = { target ->
+                        currentStep.value = target
+                        Setup.saveStep(this, target.name)
+                    },
+                    onFinishSetup = {
+                        Setup.markDone(this)
+                        finish()
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("step", currentStep.value.name)
+    }
+
+    private fun resolveInitialStep(saved: Bundle?): Step {
+        val fromBundle = saved?.getString("step")?.let { parseStep(it) }
+        if (fromBundle != null) return fromBundle
+        if (DownloadService.running() ||
+            DownloadService.localRunning() ||
+            FirmwareDownload.downloaded(this) ||
+            FirmwareDownload.have(this) > 0L
+        ) {
+            return Step.FIRMWARE
+        }
+        if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) {
+            return Step.BACKGROUND
+        }
+        val persisted = Setup.savedStep(this)?.let { parseStep(it) }
+        return persisted ?: Step.WELCOME
+    }
+
+    private fun parseStep(name: String): Step? {
+        return try {
+            Step.valueOf(name)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    internal fun probeGpuState(): GpuHost.Probe? = cachedGpu
+
+    internal suspend fun ensureGpuProbed(): GpuHost.Probe {
+        cachedGpu?.let { return it }
+        return withContext(Dispatchers.IO) {
+            cachedGpu?.let { return@withContext it }
+            if (!probingGpu) {
+                probingGpu = true
+                try {
+                    cachedGpu = GpuHost.probe(applicationContext)
+                } finally {
+                    probingGpu = false
+                }
+            } else {
+                while (probingGpu && cachedGpu == null) {
+                    Thread.sleep(50)
+                }
+            }
+            cachedGpu ?: GpuHost.probe(applicationContext)
+        }
+    }
+}
+
+private enum class CheckTone { OK, WARNING, ERROR }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SetupScreen(
+    step: SetupActivity.Step,
+    onGoStep: (SetupActivity.Step) -> Unit,
+    onFinishSetup: () -> Unit,
+) {
+    val context = LocalContext.current
+    val activity = context as SetupActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scrollState = rememberScrollState()
+
+    var resumeTick by remember { mutableIntStateOf(0) }
+    var manualRefreshTick by remember { mutableIntStateOf(0) }
+    var gpuResult by remember { mutableStateOf(activity.probeGpuState()) }
+    var copiedAdb by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(step) {
+        scrollState.scrollTo(0)
+        if (step == SetupActivity.Step.GPU && gpuResult == null) {
+            gpuResult = activity.ensureGpuProbed()
+        }
+    }
+
+    var backgroundTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(step) {
+        if (step == SetupActivity.Step.BACKGROUND) {
+            while (true) {
+                delay(1000)
+                backgroundTick++
+            }
+        }
+    }
+
+    var firmwareTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(step) {
+        if (step == SetupActivity.Step.FIRMWARE) {
+            while (true) {
+                delay(500)
+                firmwareTick++
+            }
+        }
+    }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    val pickLocalIpswLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null &&
+            !DownloadService.running() &&
+            !Kernel.hasFirmware(context) &&
+            !FirmwareDownload.downloaded(context) &&
+            FirmwareDownload.have(context) == 0L &&
+            Setup.storageOkLocal(context)
+        ) {
+            DownloadService.startLocal(context, uri)
+            manualRefreshTick++
+        }
+    }
+
+    // Re-read dynamic state whenever polling or lifecycle triggers fire.
+    @Suppress("UNUSED_EXPRESSION")
+    resumeTick + manualRefreshTick + backgroundTick + firmwareTick
+
+    val deviceChecksOk = remember(resumeTick, manualRefreshTick, step) {
+        if (step != SetupActivity.Step.DEVICE) true
+        else {
+            val cpu = Setup.checkCpu()
+            cpu.missingRequired == null && Setup.kernelOk(cpu.pauth) && Setup.storageOkLocal(context)
+        }
+    }
+
+    val phantomState = remember(resumeTick, manualRefreshTick, backgroundTick, step) {
+        Setup.phantom(context)
+    }
+
+    val firmwareReady = remember(resumeTick, manualRefreshTick, firmwareTick, step) {
+        Kernel.hasFirmware(context)
+    }
+
+    val nextEnabled = when (step) {
+        SetupActivity.Step.WELCOME -> true
+        SetupActivity.Step.DEVICE -> deviceChecksOk
+        SetupActivity.Step.GPU -> gpuResult != null
+        SetupActivity.Step.BACKGROUND -> phantomState != Setup.Phantom.ON
+        SetupActivity.Step.FIRMWARE -> firmwareReady
+        SetupActivity.Step.FIRST_BOOT -> firmwareReady
+    }
+
+    val totalSteps = SetupActivity.Step.entries.size - 1
+    val stepIndex = step.ordinal
+    val stepTitle = when (step) {
+        SetupActivity.Step.WELCOME -> stringResource(R.string.welcome_title)
+        SetupActivity.Step.DEVICE -> stringResource(R.string.device_title)
+        SetupActivity.Step.GPU -> stringResource(R.string.gpu_title)
+        SetupActivity.Step.BACKGROUND -> stringResource(R.string.background_title)
+        SetupActivity.Step.FIRMWARE -> stringResource(R.string.firmware_title)
+        SetupActivity.Step.FIRST_BOOT -> stringResource(R.string.first_boot_title)
+    }
+    val nextLabel = when (step) {
+        SetupActivity.Step.WELCOME -> stringResource(R.string.welcome_start)
+        SetupActivity.Step.FIRST_BOOT -> stringResource(R.string.first_boot_start)
+        else -> stringResource(R.string.next)
+    }
+
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            if (stepIndex > 0) {
+                                Text(
+                                    text = stringResource(R.string.setup_step, stepIndex, totalSteps),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = stepTitle,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                )
+                if (stepIndex > 0) {
+                    LinearProgressIndicator(
+                        progress = { stepIndex.toFloat() / totalSteps.toFloat() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        },
+        bottomBar = {
+            Surface(tonalElevation = 2.dp) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    if (stepIndex > 0) {
+                        TextButton(onClick = {
+                            onGoStep(SetupActivity.Step.entries[stepIndex - 1])
+                        }) {
+                            Text(stringResource(R.string.back))
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+
+                    Button(
+                        enabled = nextEnabled,
+                        onClick = {
+                            if (step == SetupActivity.Step.FIRST_BOOT) {
+                                onFinishSetup()
+                            } else {
+                                onGoStep(SetupActivity.Step.entries[stepIndex + 1])
+                            }
+                        },
+                    ) {
+                        Text(nextLabel)
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(scrollState)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+        ) {
+            when (step) {
+                SetupActivity.Step.WELCOME -> {
+                    Text(
+                        text = stringResource(R.string.welcome_body, Setup.bytes(FirmwareDownload.TOTAL)),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+
+                SetupActivity.Step.DEVICE -> {
+                    DeviceStepContent(
+                        onRetry = { manualRefreshTick++ },
+                    )
+                }
+
+                SetupActivity.Step.GPU -> {
+                    GpuStepContent(probe = gpuResult)
+                }
+
+                SetupActivity.Step.BACKGROUND -> {
+                    BackgroundStepContent(
+                        phantomState = phantomState,
+                        copiedAdb = copiedAdb,
+                        onOpenSettings = { action -> openSystemSettings(context, action) },
+                        onCopyAdb = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("adb", Setup.PHANTOM_ADB_COMMANDS))
+                            copiedAdb = true
+                        },
+                        onConfirmedAdb = {
+                            Setup.phantomLiftedWithAdb(context)
+                            manualRefreshTick++
+                        },
+                        onRequestBatteryUnrestricted = {
+                            try {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ),
+                                )
+                            } catch (_: RuntimeException) {
+                                openSystemSettings(context, Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            }
+                        },
+                    )
+                }
+
+                SetupActivity.Step.FIRMWARE -> {
+                    FirmwareStepContent(
+                        tick = firmwareTick + manualRefreshTick + resumeTick,
+                        onPickLocalIpsw = { pickLocalIpswLauncher.launch(arrayOf("*/*")) },
+                        onStartDownloadOrInstall = {
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            if (FirmwareDownload.downloaded(context)) {
+                                FirmwareInstall.status.phase = FirmwareInstall.Phase.RUNNING
+                            } else {
+                                FirmwareDownload.status.phase = FirmwareDownload.Phase.CONNECTING
+                            }
+                            DownloadService.start(context)
+                            manualRefreshTick++
+                        },
+                        onPause = {
+                            DownloadService.pause(context)
+                            manualRefreshTick++
+                        },
+                        onDeleteDownload = {
+                            FirmwareDownload.delete(context)
+                            manualRefreshTick++
+                        },
+                        onRetry = { manualRefreshTick++ },
+                    )
+                }
+
+                SetupActivity.Step.FIRST_BOOT -> {
+                    Text(
+                        text = stringResource(R.string.first_boot_body),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (!firmwareReady) {
+                        StatusCheckRow(
+                            label = stringResource(R.string.firmware_title),
+                            detail = stringResource(R.string.first_boot_no_firmware),
+                            tone = CheckTone.ERROR,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceStepContent(onRetry: () -> Unit) {
+    val context = LocalContext.current
+    Text(
+        text = stringResource(R.string.device_body),
+        style = MaterialTheme.typography.bodyLarge,
+    )
+
+    val cpu = remember { Setup.checkCpu() }
+    val missing = cpu.missingRequired
+    val cpuTone = when {
+        missing != null -> CheckTone.ERROR
+        cpu.emulated != null -> CheckTone.WARNING
+        else -> CheckTone.OK
+    }
+    val cpuFinding = when {
+        missing != null -> if (missing.isEmpty()) stringResource(R.string.device_cpu_not64)
+        else stringResource(R.string.device_cpu_bad, missing)
+        cpu.emulated != null -> stringResource(R.string.device_cpu_emulated, cpu.emulated)
+        else -> stringResource(R.string.device_cpu_ok)
+    }
+    StatusCheckRow(stringResource(R.string.device_cpu), cpuFinding, cpuTone)
+
+    val kernelOk = Setup.kernelOk(cpu.pauth)
+    val shortRelease = Setup.kernelRelease().split("-")[0]
+    StatusCheckRow(
+        label = stringResource(R.string.device_kernel),
+        detail = if (kernelOk) stringResource(R.string.device_kernel_ok, shortRelease)
+        else stringResource(R.string.device_kernel_bad, shortRelease, "5.${Setup.kernelMinor(cpu.pauth)}"),
+        tone = if (kernelOk) CheckTone.OK else CheckTone.ERROR,
+    )
+
+    val mem = Setup.totalMemory(context)
+    val gib = mem / (1L shl 30).toDouble()
+    val sold = intArrayOf(2, 3, 4, 6, 8, 10, 12, 16, 18, 20, 24).firstOrNull { it >= gib } ?: 32
+    val memOk = mem >= Setup.MEMORY_RECOMMENDED
+    StatusCheckRow(
+        label = stringResource(R.string.device_memory),
+        detail = stringResource(if (memOk) R.string.device_memory_ok else R.string.device_memory_low, "$sold GB"),
+        tone = if (memOk) CheckTone.OK else CheckTone.WARNING,
+    )
+
+    val storage = Setup.storageOk(context)
+    val storageLocal = Setup.storageOkLocal(context)
+    val free = Setup.bytes(Setup.freeStorage(context))
+    val storageDetail = when {
+        Kernel.hasFirmware(context) -> stringResource(R.string.device_storage_installed, free)
+        storage -> stringResource(R.string.device_storage_ok, free)
+        storageLocal -> stringResource(R.string.device_storage_local, free, Setup.bytes(Setup.STORAGE_NEEDED))
+        else -> stringResource(R.string.device_storage_low, free, Setup.bytes(Setup.STORAGE_NEEDED_LOCAL))
+    }
+    val storageTone = when {
+        storage -> CheckTone.OK
+        storageLocal -> CheckTone.WARNING
+        else -> CheckTone.ERROR
+    }
+    StatusCheckRow(stringResource(R.string.device_storage), storageDetail, storageTone)
+
+    val allOk = missing == null && kernelOk && storageLocal
+    if (!allOk) {
+        if (missing == null && kernelOk) {
+            FilledTonalButton(onClick = onRetry) {
+                Text(stringResource(R.string.retry))
+            }
+        } else {
+            Text(
+                text = stringResource(R.string.device_unsupported),
+                color = IpaBoxThemeTokens.status.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GpuStepContent(probe: GpuHost.Probe?) {
+    Text(
+        text = stringResource(R.string.gpu_body),
+        style = MaterialTheme.typography.bodyLarge,
+    )
+    if (probe == null) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(top = 8.dp),
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+            Text(
+                text = stringResource(R.string.gpu_checking),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    } else {
+        val (detailRes, tone) = when (probe) {
+            GpuHost.Probe.YES -> R.string.gpu_ok to CheckTone.OK
+            GpuHost.Probe.NO_HOST -> R.string.gpu_no_host to CheckTone.WARNING
+            GpuHost.Probe.REFUSED -> R.string.gpu_refused to CheckTone.WARNING
+        }
+        StatusCheckRow(stringResource(R.string.gpu_title), stringResource(detailRes), tone)
+    }
+}
+
+@Composable
+private fun BackgroundStepContent(
+    phantomState: Setup.Phantom,
+    copiedAdb: Boolean,
+    onOpenSettings: (String) -> Unit,
+    onCopyAdb: () -> Unit,
+    onConfirmedAdb: () -> Unit,
+    onRequestBatteryUnrestricted: () -> Unit,
+) {
+    val context = LocalContext.current
+    Text(
+        text = stringResource(R.string.background_body),
+        style = MaterialTheme.typography.bodyLarge,
+    )
+
+    val (phantomText, phantomTone) = when (phantomState) {
+        Setup.Phantom.NONE -> stringResource(R.string.phantom_not_needed) to CheckTone.OK
+        Setup.Phantom.OFF -> stringResource(R.string.phantom_off) to CheckTone.OK
+        Setup.Phantom.ADB -> stringResource(R.string.phantom_adb_confirmed) to CheckTone.OK
+        Setup.Phantom.ON -> stringResource(R.string.phantom_on) to CheckTone.ERROR
+    }
+    StatusCheckRow(stringResource(R.string.phantom_item), phantomText, phantomTone)
+
+    if (phantomState == Setup.Phantom.ON) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (!Setup.developerOptions(context)) {
+                Text(
+                    text = htmlStringResource(R.string.phantom_how_devoptions),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                FilledTonalButton(onClick = { onOpenSettings(Settings.ACTION_DEVICE_INFO_SETTINGS) }) {
+                    Text(stringResource(R.string.phantom_open_about))
+                }
+            } else {
+                Text(
+                    text = htmlStringResource(R.string.phantom_how_settings),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                FilledTonalButton(onClick = { onOpenSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) }) {
+                    Text(stringResource(R.string.phantom_open_devoptions))
+                }
+            }
+            Text(
+                text = stringResource(R.string.phantom_how_adb_fallback),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.phantom_how_adb),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        val maker = Build.MANUFACTURER.lowercase(Locale.ROOT)
+        if (maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco")) {
+            Text(
+                text = htmlStringResource(R.string.phantom_adb_xiaomi),
+                style = MaterialTheme.typography.bodyMedium,
+                color = IpaBoxThemeTokens.status.warning,
+            )
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = Setup.PHANTOM_ADB_COMMANDS,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = onCopyAdb) {
+                Text(stringResource(if (copiedAdb) R.string.phantom_copied else R.string.phantom_copy))
+            }
+            FilledTonalButton(onClick = onConfirmedAdb) {
+                Text(stringResource(R.string.phantom_did_adb))
+            }
+        }
+        Text(
+            text = stringResource(R.string.phantom_adb_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    val batteryOk = Setup.batteryUnrestricted(context)
+    StatusCheckRow(
+        label = stringResource(R.string.battery_item),
+        detail = stringResource(if (batteryOk) R.string.battery_off else R.string.battery_on),
+        tone = if (batteryOk) CheckTone.OK else CheckTone.WARNING,
+    )
+    if (!batteryOk) {
+        FilledTonalButton(onClick = onRequestBatteryUnrestricted) {
+            Text(stringResource(R.string.battery_allow))
+        }
+    }
+
+    val vendor = Build.MANUFACTURER.lowercase(Locale.ROOT)
+    val oemHints = listOf("xiaomi", "redmi", "huawei", "honor", "oppo", "vivo", "realme", "oneplus", "meizu")
+    if (oemHints.any { vendor.contains(it) }) {
+        Text(
+            text = stringResource(R.string.vendor_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun FirmwareStepContent(
+    @Suppress("UNUSED_PARAMETER") tick: Int,
+    onPickLocalIpsw: () -> Unit,
+    onStartDownloadOrInstall: () -> Unit,
+    onPause: () -> Unit,
+    onDeleteDownload: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val context = LocalContext.current
+    if (Kernel.hasFirmware(context)) {
+        StatusCheckRow(
+            label = stringResource(R.string.firmware_title),
+            detail = stringResource(R.string.firmware_installed),
+            tone = CheckTone.OK,
+        )
+        return
+    }
+
+    val totalStr = Setup.bytes(FirmwareDownload.TOTAL)
+    Text(
+        text = stringResource(
+            R.string.firmware_body,
+            FirmwareDownload.VERSION,
+            FirmwareDownload.BUILD,
+            FirmwareDownload.DEVICE_NAME,
+            totalStr,
+        ),
+        style = MaterialTheme.typography.bodyLarge,
+    )
+
+    if (DownloadService.localRunning()) {
+        Text(text = stringResource(R.string.local_install), style = MaterialTheme.typography.bodyMedium)
+        InstallProgressBlock()
+        OutlinedButton(onClick = onPause) {
+            Text(stringResource(R.string.local_cancel))
+        }
+        return
+    }
+
+    val running = DownloadService.running()
+    val downloaded = FirmwareDownload.downloaded(context)
+    val haveBytes = FirmwareDownload.have(context)
+
+    if (!running && !downloaded && haveBytes == 0L && Setup.storageOkLocal(context)) {
+        if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED) {
+            Text(
+                text = stringResource(R.string.install_failed, FirmwareInstall.status.error),
+                color = IpaBoxThemeTokens.status.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        FilledTonalButton(onClick = onPickLocalIpsw) {
+            Text(stringResource(R.string.local_open))
+        }
+        Text(
+            text = stringResource(R.string.local_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (downloaded) {
+        StatusCheckRow(
+            label = stringResource(R.string.firmware_title),
+            detail = stringResource(R.string.firmware_downloaded),
+            tone = CheckTone.OK,
+        )
+        Text(
+            text = stringResource(R.string.install_body),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (DownloadService.installing() || running) {
+            InstallProgressBlock()
+        } else {
+            if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED) {
+                Text(
+                    text = stringResource(R.string.install_failed, FirmwareInstall.status.error),
+                    color = IpaBoxThemeTokens.status.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onStartDownloadOrInstall) {
+                    Text(stringResource(R.string.install_start))
+                }
+                OutlinedButton(onClick = onDeleteDownload) {
+                    Text(stringResource(R.string.firmware_delete))
+                }
+            }
+        }
+        return
+    }
+
+    val cm = context.getSystemService(ConnectivityManager::class.java)
+    if (!running && cm?.isActiveNetworkMetered == true) {
+        Text(
+            text = stringResource(R.string.firmware_metered, totalStr),
+            color = IpaBoxThemeTokens.status.warning,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+
+    val dlStatus = FirmwareDownload.status
+    val doneBytes = if (running) dlStatus.done else haveBytes
+    val fraction = (doneBytes.toFloat() / FirmwareDownload.TOTAL.toFloat()).coerceIn(0f, 1f)
+    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+    Text(
+        text = stringResource(R.string.firmware_progress, Setup.bytes(doneBytes), totalStr),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+
+    val (detailLine, detailColor) = when (dlStatus.phase) {
+        FirmwareDownload.Phase.CONNECTING ->
+            stringResource(R.string.firmware_connecting) to MaterialTheme.colorScheme.onSurfaceVariant
+        FirmwareDownload.Phase.DOWNLOADING -> {
+            val s = if (dlStatus.speed > 0f) {
+                stringResource(
+                    R.string.firmware_speed,
+                    Setup.bytes(dlStatus.speed.toLong()),
+                    Setup.duration(context, ((FirmwareDownload.TOTAL - doneBytes) / dlStatus.speed).toLong()),
+                )
+            } else ""
+            s to MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        FirmwareDownload.Phase.WAITING ->
+            stringResource(R.string.firmware_waiting, dlStatus.retryIn) to IpaBoxThemeTokens.status.warning
+        FirmwareDownload.Phase.VERIFYING ->
+            stringResource(R.string.firmware_verifying) to MaterialTheme.colorScheme.onSurfaceVariant
+        FirmwareDownload.Phase.PAUSED ->
+            stringResource(R.string.firmware_paused) to MaterialTheme.colorScheme.onSurfaceVariant
+        FirmwareDownload.Phase.FAILED -> {
+            val errMsg = if (dlStatus.noSpace) stringResource(R.string.firmware_no_space) else dlStatus.error
+            stringResource(R.string.firmware_error, errMsg) to IpaBoxThemeTokens.status.error
+        }
+        else -> "" to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    if (detailLine.isNotEmpty()) {
+        Text(
+            text = detailLine,
+            color = detailColor,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+
+    Spacer(modifier = Modifier.height(4.dp))
+    if (running) {
+        OutlinedButton(onClick = onPause) {
+            Text(stringResource(R.string.firmware_pause))
+        }
+    } else if (!Setup.storageOk(context)) {
+        Text(
+            text = stringResource(
+                R.string.device_storage_low,
+                Setup.bytes(Setup.freeStorage(context)),
+                Setup.bytes(Setup.STORAGE_NEEDED),
+            ),
+            color = IpaBoxThemeTokens.status.error,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        FilledTonalButton(onClick = onRetry) {
+            Text(stringResource(R.string.retry))
+        }
+    } else {
+        Button(onClick = onStartDownloadOrInstall) {
+            Text(stringResource(if (haveBytes > 0L) R.string.firmware_resume else R.string.firmware_download))
+        }
+    }
+}
+
+@Composable
+private fun InstallProgressBlock() {
+    val context = LocalContext.current
+    val instStatus = FirmwareInstall.status
+    val active = DownloadService.installing()
+    val total = FirmwareInstall.total().toFloat().coerceAtLeast(1f)
+    val fraction = if (active) (instStatus.done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val pct = (fraction * 100f).toInt()
+
+    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+    if (active) {
+        Text(
+            text = "${SetupActivity.installStep(context)} · $pct %",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        val detail = if (instStatus.rate > 0f) {
+            stringResource(
+                R.string.time_left,
+                Setup.duration(context, ((FirmwareInstall.total() - instStatus.done) / instStatus.rate).toLong()),
+            )
+        } else {
+            stringResource(R.string.install_keep_open)
+        }
+        Text(
+            text = detail,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun StatusCheckRow(label: String, detail: String, tone: CheckTone) {
+    val statusColors = IpaBoxThemeTokens.status
+    val (icon, tint) = when (tone) {
+        CheckTone.OK -> Icons.Outlined.CheckCircle to statusColors.ok
+        CheckTone.WARNING -> Icons.Outlined.WarningAmber to statusColors.warning
+        CheckTone.ERROR -> Icons.Outlined.ErrorOutline to statusColors.error
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (tone == CheckTone.OK) MaterialTheme.colorScheme.onSurfaceVariant else tint,
+                )
+            }
+        }
+    }
+}
+
+private fun openSystemSettings(context: Context, action: String) {
+    try {
+        context.startActivity(Intent(action))
+    } catch (_: RuntimeException) {
+        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+    }
+}

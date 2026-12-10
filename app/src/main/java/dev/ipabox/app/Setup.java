@@ -25,7 +25,7 @@ import java.util.Locale;
  */
 final class Setup {
     private static final String PREFS = "setup";
-    private static final String DONE = "done", PHANTOM_ADB = "phantom-adb";
+    private static final String DONE = "done", PHANTOM_ADB = "phantom-adb", SAVED_STEP = "saved_step";
 
     static final long STORAGE_NEEDED = 50_000_000_000L;
     static final long STORAGE_NEEDED_LOCAL = STORAGE_NEEDED - FirmwareDownload.TOTAL;
@@ -46,7 +46,19 @@ final class Setup {
     }
 
     static void markDone(Context c) {
-        prefs(c).edit().putBoolean(DONE, true).apply();
+        prefs(c).edit().putBoolean(DONE, true).remove(SAVED_STEP).apply();
+    }
+
+    static String savedStep(Context c) {
+        return prefs(c).getString(SAVED_STEP, null);
+    }
+
+    static void saveStep(Context c, String step) {
+        prefs(c).edit().putString(SAVED_STEP, step).apply();
+    }
+
+    static void clearSavedStep(Context c) {
+        prefs(c).edit().remove(SAVED_STEP).apply();
     }
 
     static boolean firstBoot(Context c) {

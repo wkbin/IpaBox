@@ -1,4 +1,6 @@
 build/
+app/build/
+.gradle/
 out/
 tmp/
 *.apk
@@ -6,6 +8,7 @@ tmp/
 *.dex
 *.class
 *.keystore
+local.properties
 .idea/
 *.iml
 .DS_Store

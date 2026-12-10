@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import java.io.File
+import java.util.zip.ZipFile
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+val stagedRuntimeDir = layout.buildDirectory.asFile.get().resolve("staged-runtime")
+
+android {
+    namespace = "dev.ipabox.app"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    defaultConfig {
+        applicationId = "dev.ipabox.app"
+        minSdk = 26
+        targetSdk = 33
+        versionCode = 2
+        versionName = "0.2.0"
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    sourceSets.getByName("main") {
+        jniLibs.directories.add(stagedRuntimeDir.resolve("jniLibs").absolutePath)
+        assets.directories.add(stagedRuntimeDir.resolve("assets").absolutePath)
+    }
+}
+
+val upstreamApkProp = providers.gradleProperty("ipabox.upstreamApk")
+    .orElse("c:/work2/iDroid/build/apk/upstream/iDroid-1266b87.apk")
+val gpuNativeDirProp = providers.gradleProperty("ipabox.gpuNativeDir")
+    .orElse("c:/work2/iDroid/build/opt-native")
+val ipaboxNativeDirProp = providers.gradleProperty("ipabox.nativeDir")
+    .orElse(rootProject.layout.projectDirectory.dir("build/native").asFile.absolutePath)
+val daemonBinProp = providers.gradleProperty("ipabox.daemonBin")
+    .orElse(rootProject.layout.projectDirectory.file("build/guest/ipabox-daemon").asFile.absolutePath)
+val rootLicenseFile = rootProject.layout.projectDirectory.file("LICENSE")
+
+val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
+    inputs.property("upstreamApk", upstreamApkProp)
+    inputs.property("gpuNativeDir", gpuNativeDirProp)
+    inputs.property("ipaboxNativeDir", ipaboxNativeDirProp)
+    inputs.property("daemonBin", daemonBinProp)
+    inputs.file(rootLicenseFile)
+    outputs.dir(stagedRuntimeDir)
+
+    val outRoot = stagedRuntimeDir
+    val licenseSrc = rootLicenseFile.asFile
+
+    doLast {
+        val upstreamApk = File(upstreamApkProp.get())
+        val gpuNativeDir = File(gpuNativeDirProp.get())
+        val ipaboxNativeDir = File(ipaboxNativeDirProp.get())
+        val daemonBin = File(daemonBinProp.get())
+
+        if (!upstreamApk.isFile) {
+            throw GradleException("Missing ipabox.upstreamApk: ${upstreamApk.absolutePath}")
+        }
+        if (!gpuNativeDir.isDirectory) {
+            throw GradleException("Missing ipabox.gpuNativeDir: ${gpuNativeDir.absolutePath}")
+        }
+        if (!ipaboxNativeDir.isDirectory) {
+            throw GradleException("Missing ipabox.nativeDir: ${ipaboxNativeDir.absolutePath}")
+        }
+
+        if (outRoot.exists()) outRoot.deleteRecursively()
+        val jniArm64 = File(outRoot, "jniLibs/arm64-v8a").apply { mkdirs() }
+        val assetsRoot = File(outRoot, "assets").apply { mkdirs() }
+
+        val assetCanon = assetsRoot.canonicalPath + File.separator
+        ZipFile(upstreamApk).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory) continue
+                val name = entry.name
+                when {
+                    name == "lib/arm64-v8a/libikernel.so" -> {
+                        zip.getInputStream(entry).use { input ->
+                            File(jniArm64, "libikernel.so").outputStream().use { input.copyTo(it) }
+                        }
+                    }
+                    name == "lib/arm64-v8a/libfwprep.so" -> {
+                        zip.getInputStream(entry).use { input ->
+                            File(jniArm64, "libfwprep.so").outputStream().use { input.copyTo(it) }
+                        }
+                    }
+                    name.startsWith("assets/") -> {
+                        val rel = name.removePrefix("assets/")
+                        if (rel.isNotEmpty()) {
+                            val target = File(assetsRoot, rel)
+                            if (!target.canonicalPath.startsWith(assetCanon)) {
+                                throw GradleException("Unsafe zip entry: $name")
+                            }
+                            target.parentFile?.mkdirs()
+                            zip.getInputStream(entry).use { input ->
+                                target.outputStream().use { input.copyTo(it) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        listOf("libipaboxpanel.so", "libipaboxrelay.so").forEach { lib ->
+            val src = File(ipaboxNativeDir, lib)
+            if (!src.isFile) throw GradleException("Missing IpaBox native lib: ${src.absolutePath}")
+            src.copyTo(File(jniArm64, lib), overwrite = true)
+        }
+
+        listOf("libgpuhost.so", "libreims_vgpu.so", "libreims_vgpu_compile.so").forEach { lib ->
+            val src = File(gpuNativeDir, lib)
+            if (!src.isFile) throw GradleException("Missing GPU native lib: ${src.absolutePath}")
+            src.copyTo(File(jniArm64, lib), overwrite = true)
+        }
+
+        if (!licenseSrc.isFile) {
+            throw GradleException("Missing root LICENSE file: ${licenseSrc.absolutePath}")
+        }
+        licenseSrc.copyTo(File(assetsRoot, "LICENSE"), overwrite = true)
+
+        if (daemonBin.isFile) {
+            val dst = File(assetsRoot, "daemon/ipabox-daemon")
+            dst.parentFile?.mkdirs()
+            daemonBin.copyTo(dst, overwrite = true)
+        }
+
+        val requiredFiles = listOf(
+            File(jniArm64, "libikernel.so"),
+            File(jniArm64, "libfwprep.so"),
+            File(jniArm64, "libipaboxpanel.so"),
+            File(jniArm64, "libipaboxrelay.so"),
+            File(jniArm64, "libgpuhost.so"),
+            File(jniArm64, "libreims_vgpu.so"),
+            File(jniArm64, "libreims_vgpu_compile.so"),
+            File(assetsRoot, "gpu/reims-graphics.bundle/reims-graphics"),
+            File(assetsRoot, "audio/iDroidAudio.driver/iDroidAudio"),
+            File(assetsRoot, "installer/idroid-installd"),
+            File(assetsRoot, "LICENSE"),
+        )
+        val missing = requiredFiles.filterNot { it.isFile }
+        if (missing.isNotEmpty()) {
+            throw GradleException("Missing staged runtime files: ${missing.joinToString { it.absolutePath }}")
+        }
+    }
+}
+
+tasks.matching {
+    it.name == "preBuild" ||
+        (it.name.startsWith("merge") && (it.name.endsWith("JniLibFolders") || it.name.endsWith("Assets")))
+}.configureEach {
+    dependsOn(stageRuntimeBinaries)
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.0")
+    implementation("androidx.compose.ui:ui:1.13.0")
+    implementation("androidx.compose.ui:ui-graphics:1.13.0")
+    implementation("androidx.compose.foundation:foundation:1.13.0")
+    implementation("androidx.compose.material3:material3:1.4.0")
+    implementation("androidx.compose.material:material-icons-extended:1.7.8")
+}
