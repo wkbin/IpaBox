@@ -17,8 +17,10 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -52,33 +54,45 @@ public final class BinaryPlist {
         return v instanceof String ? (String) v : null;
     }
 
-    @SuppressWarnings("unchecked")
     public static String getFirstIconName(Map<String, Object> map) {
-        if (map == null) return null;
-        Object icons = map.get("CFBundleIcons");
-        if (icons instanceof Map) {
-            Object primary = ((Map<String, Object>) icons).get("CFBundlePrimaryIcon");
-            if (primary instanceof Map) {
-                Map<String, Object> pm = (Map<String, Object>) primary;
-                Object files = pm.get("CFBundleIconFiles");
-                if (files instanceof List) {
-                    List<?> list = (List<?>) files;
-                    for (int i = list.size() - 1; i >= 0; i--) {
-                        if (list.get(i) instanceof String) return (String) list.get(i);
+        List<String> names = getIconNames(map);
+        return names.isEmpty() ? null : names.get(0);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<String> getIconNames(Map<String, Object> map) {
+        Set<String> out = new LinkedHashSet<>();
+        if (map == null) return new ArrayList<>();
+        for (String bundleKey : new String[] {"CFBundleIcons", "CFBundleIcons~ipad"}) {
+            Object icons = map.get(bundleKey);
+            if (icons instanceof Map) {
+                Object primary = ((Map<String, Object>) icons).get("CFBundlePrimaryIcon");
+                if (primary instanceof Map) {
+                    Map<String, Object> pm = (Map<String, Object>) primary;
+                    Object files = pm.get("CFBundleIconFiles");
+                    if (files instanceof List) {
+                        List<?> list = (List<?>) files;
+                        for (int i = list.size() - 1; i >= 0; i--) {
+                            if (list.get(i) instanceof String) addNonEmpty(out, (String) list.get(i));
+                        }
                     }
+                    addNonEmpty(out, getString(pm, "CFBundleIconName"));
                 }
-                String name = getString(pm, "CFBundleIconName");
-                if (name != null) return name;
             }
         }
         Object topFiles = map.get("CFBundleIconFiles");
         if (topFiles instanceof List) {
             List<?> list = (List<?>) topFiles;
             for (int i = list.size() - 1; i >= 0; i--) {
-                if (list.get(i) instanceof String) return (String) list.get(i);
+                if (list.get(i) instanceof String) addNonEmpty(out, (String) list.get(i));
             }
         }
-        return getString(map, "CFBundleIconFile");
+        addNonEmpty(out, getString(map, "CFBundleIconFile"));
+        return new ArrayList<>(out);
+    }
+
+    private static void addNonEmpty(Set<String> out, String value) {
+        if (value != null && !value.isEmpty()) out.add(value);
     }
 
     private static Object parseBinary(byte[] data) throws IOException {

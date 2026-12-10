@@ -238,6 +238,9 @@ private fun SettingsScreen(
                     var disableBackdrop by remember {
                         mutableStateOf(ContainerSettings.isDisableBackdropCompute(context))
                     }
+                    var floatingBar by remember {
+                        mutableStateOf(ContainerSettings.isFloatingBarEnabled(context))
+                    }
                     var collectingLogs by remember { mutableStateOf(false) }
                     var logError by remember { mutableStateOf<String?>(null) }
                     var devBridgeEnabled by remember {
@@ -438,6 +441,16 @@ private fun SettingsScreen(
                             onCheckedChange = {
                                 disableBackdrop = it
                                 ContainerSettings.setDisableBackdropCompute(context, it)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_floating_bar),
+                            detail = stringResource(R.string.settings_floating_bar_detail),
+                            checked = floatingBar,
+                            onCheckedChange = {
+                                floatingBar = it
+                                ContainerSettings.setFloatingBarEnabled(context, it)
                             },
                         )
                     }

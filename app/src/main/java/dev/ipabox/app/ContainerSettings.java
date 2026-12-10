@@ -21,6 +21,7 @@ final class ContainerSettings {
     private static final String KEY_DEV_LAN = "dev_bridge_lan";
     private static final String KEY_DEV_TOKEN = "dev_bridge_token";
     private static final String KEY_KEEP_ALIVE = "container_keep_alive";
+    private static final String KEY_FLOATING_BAR = "container_floating_bar";
 
     private ContainerSettings() { }
 
@@ -74,6 +75,14 @@ final class ContainerSettings {
 
     static void setKeepAliveEnabled(Context c, boolean enabled) {
         prefs(c).edit().putBoolean(KEY_KEEP_ALIVE, enabled).apply();
+    }
+
+    static boolean isFloatingBarEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_FLOATING_BAR, true);
+    }
+
+    static void setFloatingBarEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_FLOATING_BAR, enabled).apply();
     }
 
     static synchronized String getDevBridgeToken(Context c) {

@@ -227,4 +227,11 @@
     <string name="notification_channel_keep_alive">Running Container</string>
     <string name="notification_title_keep_alive">IpaBox container running</string>
     <string name="notification_text_keep_alive">Warm launch ready · Tap to return home</string>
+
+    <!-- Progress preview, floating overlay, and controls. -->
+    <string name="btn_view_progress">View Progress</string>
+    <string name="settings_floating_bar">In-app floating control bar</string>
+    <string name="settings_floating_bar_detail">Show a draggable right-edge handle inside iOS apps with live FPS and quick exit</string>
+    <string name="overlay_home">Home</string>
+    <string name="overlay_stop">Stop</string>
 </resources>

@@ -265,7 +265,7 @@ final class AppRegistry {
             String version = BinaryPlist.getString(map, "CFBundleShortVersionString");
             if (version == null || version.isEmpty()) version = BinaryPlist.getString(map, "CFBundleVersion");
             if (version == null) version = "";
-            Bitmap icon = loadIcon(appDir, BinaryPlist.getFirstIconName(map));
+            Bitmap icon = loadIcon(appDir, BinaryPlist.getIconNames(map));
             return new AppInfo(bundleId, displayName, version, appDir, containerDir, icon, system);
         } catch (IOException | RuntimeException e) {
             return null;
@@ -276,27 +276,40 @@ final class AppRegistry {
         return name.endsWith(".app") ? name.substring(0, name.length() - 4) : name;
     }
 
-    private static Bitmap loadIcon(File appDir, String prefix) {
-        String[] candidates = prefix == null
-                ? new String[] {"AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "Icon.png"}
-                : new String[] {prefix + "@3x.png", prefix + "@2x.png", prefix + ".png", prefix};
-        for (String name : candidates) {
-            Bitmap b = decodeIconFile(new File(appDir, name));
+    private static Bitmap loadIcon(File appDir, List<String> prefixes) {
+        List<String> lowerPrefixes = new ArrayList<>();
+        if (prefixes != null) {
+            for (String prefix : prefixes) {
+                if (prefix == null || prefix.isEmpty()) continue;
+                lowerPrefixes.add(prefix.toLowerCase(Locale.ROOT));
+                for (String cand : new String[] {prefix + "@3x.png", prefix + "@2x.png", prefix + ".png", prefix}) {
+                    Bitmap b = decodeIconFile(new File(appDir, cand));
+                    if (b != null) return b;
+                }
+            }
+        }
+        for (String fallback : new String[] {"AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "Icon.png"}) {
+            Bitmap b = decodeIconFile(new File(appDir, fallback));
             if (b != null) return b;
         }
         File[] files = appDir.listFiles();
         if (files == null) return null;
-        String lowerPrefix = prefix == null ? "" : prefix.toLowerCase(Locale.ROOT);
         List<File> matches = new ArrayList<>();
         for (File f : files) {
             if (!f.isFile()) continue;
             String n = f.getName().toLowerCase(Locale.ROOT);
             if (!n.endsWith(".png")) continue;
             if (n.contains("launch") || n.contains("default")) continue;
-            if ((!lowerPrefix.isEmpty() && n.startsWith(lowerPrefix))
-                    || n.startsWith("appicon") || n.startsWith("icon")) {
-                matches.add(f);
+            boolean matched = n.startsWith("appicon") || n.startsWith("icon");
+            if (!matched) {
+                for (String lp : lowerPrefixes) {
+                    if (n.startsWith(lp)) {
+                        matched = true;
+                        break;
+                    }
+                }
             }
+            if (matched) matches.add(f);
         }
         Collections.sort(matches, (a, b) -> {
             int r = Integer.compare(iconRank(b.getName()), iconRank(a.getName()));

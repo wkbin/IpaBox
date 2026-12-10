@@ -6,11 +6,23 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.window.BackEvent;
 import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -28,6 +40,35 @@ public final class ContainerActivity extends Activity {
     private PanelView panel;
     private HomeReady homeReady;
     private String pendingBundleId;
+
+    private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private View edgeHandle;
+    private LinearLayout controlPill;
+    private TextView fpsLabel;
+    private long lastFpsFrames;
+    private long lastFpsTimeMs;
+    private boolean activityStarted;
+
+    private final Runnable fpsTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!activityStarted || controlPill == null || controlPill.getVisibility() != View.VISIBLE || fpsLabel == null) {
+                return;
+            }
+            long nowFrames = DisplayLink.frames();
+            long nowMs = SystemClock.uptimeMillis();
+            long dt = nowMs - lastFpsTimeMs;
+            if (dt > 0 && lastFpsTimeMs > 0) {
+                int fps = Math.round((nowFrames - lastFpsFrames) * 1000f / dt);
+                fpsLabel.setText(fps + " FPS");
+            } else {
+                fpsLabel.setText("-- FPS");
+            }
+            lastFpsFrames = nowFrames;
+            lastFpsTimeMs = nowMs;
+            fpsHandler.postDelayed(this, 1000L);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -47,7 +88,13 @@ public final class ContainerActivity extends Activity {
         link = new PanelLink(panel);
         panel.setLink(link);
         homeReady = new HomeReady(this, panel, () -> dispatchPendingLaunch());
-        setContentView(panel);
+        FrameLayout root = new FrameLayout(this);
+        root.addView(panel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (ContainerSettings.isFloatingBarEnabled(this)) {
+            attachFloatingControls(root);
+        }
+        setContentView(root);
         if (android.os.Build.VERSION.SDK_INT >= 34) followBackGestures();
         else if (android.os.Build.VERSION.SDK_INT >= 33) takeBack();
 
@@ -182,6 +229,7 @@ public final class ContainerActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        activityStarted = true;
         final android.content.Context app = getApplicationContext();
         new Thread(() -> {
             boolean first = Setup.firstBoot(app);
@@ -199,11 +247,139 @@ public final class ContainerActivity extends Activity {
 
     @Override
     protected void onStop() {
+        activityStarted = false;
+        fpsHandler.removeCallbacks(fpsTick);
         sound.stop();
         link.stop();
         homeReady.stop();
         link = new PanelLink(panel);
         panel.setLink(link);
         super.onStop();
+    }
+
+    private void attachFloatingControls(FrameLayout root) {
+        View handle = new View(this);
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setColor(0x9914181E);
+        handleBg.setCornerRadius(dp(4));
+        handleBg.setStroke(dp(1), 0xCC3DDC84);
+        handle.setBackground(handleBg);
+
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(dp(8), dp(52), Gravity.END | Gravity.CENTER_VERTICAL);
+        hlp.rightMargin = dp(4);
+        edgeHandle = handle;
+
+        LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(10), dp(6), dp(8), dp(6));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(0xE614181E);
+        pillBg.setCornerRadius(dp(16));
+        pillBg.setStroke(dp(1.5f), 0xFF3DDC84);
+        pill.setBackground(pillBg);
+        pill.setVisibility(View.GONE);
+        controlPill = pill;
+
+        fpsLabel = new TextView(this);
+        fpsLabel.setText("-- FPS");
+        fpsLabel.setTextColor(0xFF3DDC84);
+        fpsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        fpsLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        fpsLabel.setPadding(dp(2), 0, dp(8), 0);
+        pill.addView(fpsLabel);
+
+        TextView homeBtn = pillAction(getString(R.string.overlay_home), 0xFFF5F5F7, 0xFF242A32);
+        homeBtn.setOnClickListener(v -> backWithoutGesture());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.rightMargin = dp(6);
+        pill.addView(homeBtn, btnLp);
+
+        TextView stopBtn = pillAction(getString(R.string.overlay_stop), 0xFFFF6961, 0xFF2D1E22);
+        stopBtn.setOnClickListener(v -> {
+            new Thread(Kernel::shutdown, "overlay-stop").start();
+            finish();
+        });
+        pill.addView(stopBtn, btnLp);
+
+        TextView closeBtn = pillAction("×", 0xFF8E8E93, 0xFF242A32);
+        closeBtn.setOnClickListener(v -> setOverlayExpanded(false));
+        pill.addView(closeBtn);
+
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL);
+        plp.rightMargin = dp(10);
+
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            private float startRawY, startTransY;
+            private boolean dragged;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        startRawY = e.getRawY();
+                        startTransY = v.getTranslationY();
+                        dragged = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE: {
+                        float dy = e.getRawY() - startRawY;
+                        if (Math.abs(dy) > dp(6)) dragged = true;
+                        if (dragged) {
+                            float limit = Math.max(dp(120), root.getHeight() * 0.35f);
+                            float clamped = Math.max(-limit, Math.min(limit, startTransY + dy));
+                            v.setTranslationY(clamped);
+                            pill.setTranslationY(clamped);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                        if (!dragged) setOverlayExpanded(true);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+
+        root.addView(handle, hlp);
+        root.addView(pill, plp);
+    }
+
+    private void setOverlayExpanded(boolean expanded) {
+        if (edgeHandle == null || controlPill == null) return;
+        if (expanded) {
+            edgeHandle.setVisibility(View.GONE);
+            controlPill.setVisibility(View.VISIBLE);
+            lastFpsFrames = DisplayLink.frames();
+            lastFpsTimeMs = SystemClock.uptimeMillis();
+            fpsLabel.setText("-- FPS");
+            fpsHandler.removeCallbacks(fpsTick);
+            fpsHandler.postDelayed(fpsTick, 1000L);
+        } else {
+            fpsHandler.removeCallbacks(fpsTick);
+            controlPill.setVisibility(View.GONE);
+            edgeHandle.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private TextView pillAction(String label, int textColor, int bgColor) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(textColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(8), dp(5), dp(8), dp(5));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(10));
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 }

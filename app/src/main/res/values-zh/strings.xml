@@ -227,4 +227,11 @@
     <string name="notification_channel_keep_alive">运行中的容器</string>
     <string name="notification_title_keep_alive">IpaBox 容器正在运行</string>
     <string name="notification_text_keep_alive">热启动已就绪 · 点击返回容器主页</string>
+
+    <!-- 下载进度预览与容器内悬浮控制条。 -->
+    <string name="btn_view_progress">查看进度</string>
+    <string name="settings_floating_bar">容器内悬浮控制条</string>
+    <string name="settings_floating_bar_detail">在运行 iOS 应用时右侧显示可拖动拉手，支持实时 FPS 与快速退出/停机</string>
+    <string name="overlay_home">主页</string>
+    <string name="overlay_stop">停止</string>
 </resources>

@@ -46,7 +46,7 @@ ANDROID_NDK=/path/to/android-ndk-r29 bash scripts/build-native.sh
 ```powershell
 pwsh -File scripts/build-apk.ps1
 ```
-Output: `build/apk/IpaBox-v0.4-release.apk` (pass `-BuildType debug` for `IpaBox-v0.4-debug.apk`).
+Output: `build/apk/IpaBox-v0.4.1-release.apk` (pass `-BuildType debug` for `IpaBox-v0.4.1-debug.apk`).
 
 ### Developer Debugging from Mac / PC (Zero Repo Needed for End Users)
 

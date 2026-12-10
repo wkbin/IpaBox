@@ -54,6 +54,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -88,6 +89,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ipabox.app.ui.theme.IpaBoxTheme
 import dev.ipabox.app.ui.theme.IpaBoxThemeTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -180,6 +183,66 @@ class LauncherActivity : ComponentActivity() {
 
 private enum class AppConfirmAction { CLEAR_DATA, UNINSTALL }
 
+private data class SetupDownloadProgress(
+    val active: Boolean,
+    val indeterminate: Boolean,
+    val fraction: Float,
+    val headline: String,
+    val detail: String,
+)
+
+private fun readSetupDownloadProgress(c: Context): SetupDownloadProgress? {
+    val running = DownloadService.running()
+    val local = DownloadService.localRunning()
+    if (!running && !local) return null
+
+    if (DownloadService.installing() || local) {
+        val inst = FirmwareInstall.status
+        val total = FirmwareInstall.total().toFloat().coerceAtLeast(1f)
+        val fraction = (inst.done.toFloat() / total).coerceIn(0f, 1f)
+        val pct = (fraction * 100f).toInt()
+        val detail = if (inst.rate > 0.0) {
+            c.getString(R.string.time_left, Setup.duration(c, ((FirmwareInstall.total() - inst.done) / inst.rate).toLong()))
+        } else {
+            c.getString(R.string.install_keep_open)
+        }
+        return SetupDownloadProgress(
+            active = true,
+            indeterminate = false,
+            fraction = fraction,
+            headline = "${SetupActivity.installStep(c)} · $pct%",
+            detail = detail,
+        )
+    }
+
+    val dl = FirmwareDownload.status
+    val totalStr = Setup.bytes(FirmwareDownload.TOTAL)
+    val fraction = (dl.done.toFloat() / FirmwareDownload.TOTAL.toFloat()).coerceIn(0f, 1f)
+    val pct = String.format(Locale.ROOT, "%.1f%%", fraction * 100f)
+    val headline = "${c.getString(R.string.firmware_progress, Setup.bytes(dl.done), totalStr)} · $pct"
+    val detail = when (dl.phase) {
+        FirmwareDownload.Phase.CONNECTING -> c.getString(R.string.firmware_connecting)
+        FirmwareDownload.Phase.VERIFYING -> c.getString(R.string.firmware_verifying)
+        FirmwareDownload.Phase.WAITING -> c.getString(R.string.firmware_waiting, dl.retryIn)
+        FirmwareDownload.Phase.DOWNLOADING -> if (dl.speed > 0.0) {
+            c.getString(
+                R.string.firmware_speed,
+                Setup.bytes(dl.speed.toLong()),
+                Setup.duration(c, ((FirmwareDownload.TOTAL - dl.done) / dl.speed).toLong()),
+            )
+        } else ""
+        else -> ""
+    }
+    val indet = dl.phase == FirmwareDownload.Phase.CONNECTING || dl.phase == FirmwareDownload.Phase.VERIFYING
+    return SetupDownloadProgress(
+        active = true,
+        indeterminate = indet,
+        fraction = fraction,
+        headline = headline,
+        detail = detail,
+    )
+}
+
 private data class LauncherSnapshot(
     val loaded: Boolean = false,
     val setupNeeded: Boolean = false,
@@ -217,8 +280,25 @@ private fun LauncherScreen(
 
     var state by remember { mutableStateOf(LauncherSnapshot()) }
     var resumeCount by remember { mutableIntStateOf(0) }
+    var setupProgress by remember { mutableStateOf<SetupDownloadProgress?>(null) }
     var selectedAppMenu by remember { mutableStateOf<AppRegistry.AppInfo?>(null) }
     var pendingConfirm by remember { mutableStateOf<Pair<AppRegistry.AppInfo, AppConfirmAction>?>(null) }
+
+    LaunchedEffect(state.loaded, state.setupNeeded, resumeCount) {
+        if (!state.loaded || !state.setupNeeded) {
+            setupProgress = null
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            val nextProg = readSetupDownloadProgress(appContext)
+            setupProgress = nextProg
+            if (nextProg == null && Kernel.hasFirmware(appContext)) {
+                onTriggerRefresh()
+                break
+            }
+            delay(500)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -341,6 +421,7 @@ private fun LauncherScreen(
             if (state.loaded && state.setupNeeded) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     SetupRequiredCard(
+                        progress = setupProgress,
                         onStartSetup = {
                             context.startActivity(Intent(context, SetupActivity::class.java))
                         },
@@ -640,7 +721,10 @@ private fun ContainerStatusCard(
 }
 
 @Composable
-private fun SetupRequiredCard(onStartSetup: () -> Unit) {
+private fun SetupRequiredCard(
+    progress: SetupDownloadProgress?,
+    onStartSetup: () -> Unit,
+) {
     Card(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -659,6 +743,30 @@ private fun SetupRequiredCard(onStartSetup: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (progress != null && progress.active) {
+                Spacer(modifier = Modifier.height(12.dp))
+                if (progress.indeterminate) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { progress.fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = progress.headline,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (progress.detail.isNotEmpty()) {
+                    Text(
+                        text = progress.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(14.dp))
             Button(onClick = onStartSetup) {
                 Icon(
@@ -667,7 +775,11 @@ private fun SetupRequiredCard(onStartSetup: () -> Unit) {
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.btn_start_setup))
+                Text(
+                    stringResource(
+                        if (progress != null && progress.active) R.string.btn_view_progress else R.string.btn_start_setup,
+                    ),
+                )
             }
         }
     }

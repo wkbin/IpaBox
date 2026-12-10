@@ -75,6 +75,7 @@ import dev.ipabox.app.ui.theme.IpaBoxThemeTokens
 import dev.ipabox.app.ui.theme.htmlStringResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -182,6 +183,76 @@ class SetupActivity : ComponentActivity() {
 
 private enum class CheckTone { OK, WARNING, ERROR }
 
+private data class FirmwareUiState(
+    val hasFirmware: Boolean,
+    val localRunning: Boolean,
+    val running: Boolean,
+    val installing: Boolean,
+    val downloaded: Boolean,
+    val haveBytes: Long,
+    val dlPhase: FirmwareDownload.Phase,
+    val dlDone: Long,
+    val dlSpeed: Double,
+    val dlRetryIn: Int,
+    val dlNoSpace: Boolean,
+    val dlError: String?,
+    val instPhase: FirmwareInstall.Phase,
+    val instDone: Long,
+    val instRate: Double,
+    val instStep: String,
+    val instError: String?,
+    val storageOk: Boolean,
+    val storageOkLocal: Boolean,
+    val freeBytes: Long,
+    val metered: Boolean,
+)
+
+private data class BackgroundUiState(
+    val phantom: Setup.Phantom,
+    val developerOptions: Boolean,
+    val batteryOk: Boolean,
+)
+
+private fun snapshotFirmware(c: Context): FirmwareUiState {
+    val cm = c.getSystemService(ConnectivityManager::class.java)
+    val dl = FirmwareDownload.status
+    val inst = FirmwareInstall.status
+    val downloaded = FirmwareDownload.downloaded(c)
+    val running = DownloadService.running()
+    val have = if (running) dl.done else FirmwareDownload.have(c)
+    return FirmwareUiState(
+        hasFirmware = Kernel.hasFirmware(c),
+        localRunning = DownloadService.localRunning(),
+        running = running,
+        installing = DownloadService.installing(),
+        downloaded = downloaded,
+        haveBytes = have,
+        dlPhase = dl.phase,
+        dlDone = dl.done,
+        dlSpeed = dl.speed,
+        dlRetryIn = dl.retryIn,
+        dlNoSpace = dl.noSpace,
+        dlError = dl.error,
+        instPhase = inst.phase,
+        instDone = inst.done,
+        instRate = inst.rate,
+        instStep = SetupActivity.installStep(c),
+        instError = inst.error,
+        storageOk = Setup.storageOk(c),
+        storageOkLocal = Setup.storageOkLocal(c),
+        freeBytes = Setup.freeStorage(c),
+        metered = cm?.isActiveNetworkMetered == true,
+    )
+}
+
+private fun snapshotBackground(c: Context): BackgroundUiState {
+    return BackgroundUiState(
+        phantom = Setup.phantom(c),
+        developerOptions = Setup.developerOptions(c),
+        batteryOk = Setup.batteryUnrestricted(c),
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SetupScreen(
@@ -190,6 +261,7 @@ private fun SetupScreen(
     onFinishSetup: () -> Unit,
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val activity = context as SetupActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val scrollState = rememberScrollState()
@@ -198,6 +270,8 @@ private fun SetupScreen(
     var manualRefreshTick by remember { mutableIntStateOf(0) }
     var gpuResult by remember { mutableStateOf(activity.probeGpuState()) }
     var copiedAdb by remember { mutableStateOf(false) }
+    var backgroundUi by remember { mutableStateOf(snapshotBackground(appContext)) }
+    var firmwareUi by remember { mutableStateOf(snapshotFirmware(appContext)) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -216,23 +290,19 @@ private fun SetupScreen(
         }
     }
 
-    var backgroundTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(step) {
+    LaunchedEffect(step, resumeTick, manualRefreshTick) {
         if (step == SetupActivity.Step.BACKGROUND) {
-            while (true) {
-                delay(1000)
-                backgroundTick++
+            while (isActive) {
+                backgroundUi = withContext(Dispatchers.IO) { snapshotBackground(appContext) }
+                delay(800)
             }
-        }
-    }
-
-    var firmwareTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(step) {
-        if (step == SetupActivity.Step.FIRMWARE) {
-            while (true) {
-                delay(500)
-                firmwareTick++
+        } else if (step == SetupActivity.Step.FIRMWARE) {
+            while (isActive) {
+                firmwareUi = withContext(Dispatchers.IO) { snapshotFirmware(appContext) }
+                delay(300)
             }
+        } else if (step == SetupActivity.Step.FIRST_BOOT) {
+            firmwareUi = withContext(Dispatchers.IO) { snapshotFirmware(appContext) }
         }
     }
 
@@ -255,10 +325,6 @@ private fun SetupScreen(
         }
     }
 
-    // Re-read dynamic state whenever polling or lifecycle triggers fire.
-    @Suppress("UNUSED_EXPRESSION")
-    resumeTick + manualRefreshTick + backgroundTick + firmwareTick
-
     val deviceChecksOk = remember(resumeTick, manualRefreshTick, step) {
         if (step != SetupActivity.Step.DEVICE) true
         else {
@@ -267,21 +333,13 @@ private fun SetupScreen(
         }
     }
 
-    val phantomState = remember(resumeTick, manualRefreshTick, backgroundTick, step) {
-        Setup.phantom(context)
-    }
-
-    val firmwareReady = remember(resumeTick, manualRefreshTick, firmwareTick, step) {
-        Kernel.hasFirmware(context)
-    }
-
     val nextEnabled = when (step) {
         SetupActivity.Step.WELCOME -> true
         SetupActivity.Step.DEVICE -> deviceChecksOk
         SetupActivity.Step.GPU -> gpuResult != null
-        SetupActivity.Step.BACKGROUND -> phantomState != Setup.Phantom.ON
-        SetupActivity.Step.FIRMWARE -> firmwareReady
-        SetupActivity.Step.FIRST_BOOT -> firmwareReady
+        SetupActivity.Step.BACKGROUND -> backgroundUi.phantom != Setup.Phantom.ON
+        SetupActivity.Step.FIRMWARE -> firmwareUi.hasFirmware
+        SetupActivity.Step.FIRST_BOOT -> firmwareUi.hasFirmware
     }
 
     val totalSteps = SetupActivity.Step.entries.size - 1
@@ -396,7 +454,7 @@ private fun SetupScreen(
 
                 SetupActivity.Step.BACKGROUND -> {
                     BackgroundStepContent(
-                        phantomState = phantomState,
+                        ui = backgroundUi,
                         copiedAdb = copiedAdb,
                         onOpenSettings = { action -> openSystemSettings(context, action) },
                         onCopyAdb = {
@@ -425,7 +483,7 @@ private fun SetupScreen(
 
                 SetupActivity.Step.FIRMWARE -> {
                     FirmwareStepContent(
-                        tick = firmwareTick + manualRefreshTick + resumeTick,
+                        ui = firmwareUi,
                         onPickLocalIpsw = { pickLocalIpswLauncher.launch(arrayOf("*/*")) },
                         onStartDownloadOrInstall = {
                             if (Build.VERSION.SDK_INT >= 33 &&
@@ -458,7 +516,7 @@ private fun SetupScreen(
                         text = stringResource(R.string.first_boot_body),
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    if (!firmwareReady) {
+                    if (!firmwareUi.hasFirmware) {
                         StatusCheckRow(
                             label = stringResource(R.string.firmware_title),
                             detail = stringResource(R.string.first_boot_no_firmware),
@@ -576,7 +634,7 @@ private fun GpuStepContent(probe: GpuHost.Probe?) {
 
 @Composable
 private fun BackgroundStepContent(
-    phantomState: Setup.Phantom,
+    ui: BackgroundUiState,
     copiedAdb: Boolean,
     onOpenSettings: (String) -> Unit,
     onCopyAdb: () -> Unit,
@@ -584,6 +642,7 @@ private fun BackgroundStepContent(
     onRequestBatteryUnrestricted: () -> Unit,
 ) {
     val context = LocalContext.current
+    val phantomState = ui.phantom
     Text(
         text = stringResource(R.string.background_body),
         style = MaterialTheme.typography.bodyLarge,
@@ -599,7 +658,7 @@ private fun BackgroundStepContent(
 
     if (phantomState == Setup.Phantom.ON) {
         if (Build.VERSION.SDK_INT >= 33) {
-            if (!Setup.developerOptions(context)) {
+            if (!ui.developerOptions) {
                 Text(
                     text = htmlStringResource(R.string.phantom_how_devoptions),
                     style = MaterialTheme.typography.bodyMedium,
@@ -666,7 +725,7 @@ private fun BackgroundStepContent(
         )
     }
 
-    val batteryOk = Setup.batteryUnrestricted(context)
+    val batteryOk = ui.batteryOk
     StatusCheckRow(
         label = stringResource(R.string.battery_item),
         detail = stringResource(if (batteryOk) R.string.battery_off else R.string.battery_on),
@@ -705,7 +764,7 @@ private fun BackgroundStepContent(
 
 @Composable
 private fun FirmwareStepContent(
-    @Suppress("UNUSED_PARAMETER") tick: Int,
+    ui: FirmwareUiState,
     onPickLocalIpsw: () -> Unit,
     onStartDownloadOrInstall: () -> Unit,
     onPause: () -> Unit,
@@ -713,7 +772,7 @@ private fun FirmwareStepContent(
     onRetry: () -> Unit,
 ) {
     val context = LocalContext.current
-    if (Kernel.hasFirmware(context)) {
+    if (ui.hasFirmware) {
         StatusCheckRow(
             label = stringResource(R.string.firmware_title),
             detail = stringResource(R.string.firmware_installed),
@@ -734,23 +793,23 @@ private fun FirmwareStepContent(
         style = MaterialTheme.typography.bodyLarge,
     )
 
-    if (DownloadService.localRunning()) {
+    if (ui.localRunning) {
         Text(text = stringResource(R.string.local_install), style = MaterialTheme.typography.bodyMedium)
-        InstallProgressBlock()
+        InstallProgressBlock(ui)
         OutlinedButton(onClick = onPause) {
             Text(stringResource(R.string.local_cancel))
         }
         return
     }
 
-    val running = DownloadService.running()
-    val downloaded = FirmwareDownload.downloaded(context)
-    val haveBytes = FirmwareDownload.have(context)
+    val running = ui.running
+    val downloaded = ui.downloaded
+    val haveBytes = ui.haveBytes
 
-    if (!running && !downloaded && haveBytes == 0L && Setup.storageOkLocal(context)) {
-        if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED) {
+    if (!running && !downloaded && haveBytes == 0L && ui.storageOkLocal) {
+        if (ui.instPhase == FirmwareInstall.Phase.FAILED) {
             Text(
-                text = stringResource(R.string.install_failed, FirmwareInstall.status.error),
+                text = stringResource(R.string.install_failed, ui.instError ?: ""),
                 color = IpaBoxThemeTokens.status.error,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -775,12 +834,12 @@ private fun FirmwareStepContent(
             text = stringResource(R.string.install_body),
             style = MaterialTheme.typography.bodyMedium,
         )
-        if (DownloadService.installing() || running) {
-            InstallProgressBlock()
+        if (ui.installing || running) {
+            InstallProgressBlock(ui)
         } else {
-            if (FirmwareInstall.status.phase == FirmwareInstall.Phase.FAILED) {
+            if (ui.instPhase == FirmwareInstall.Phase.FAILED) {
                 Text(
-                    text = stringResource(R.string.install_failed, FirmwareInstall.status.error),
+                    text = stringResource(R.string.install_failed, ui.instError ?: ""),
                     color = IpaBoxThemeTokens.status.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -797,8 +856,7 @@ private fun FirmwareStepContent(
         return
     }
 
-    val cm = context.getSystemService(ConnectivityManager::class.java)
-    if (!running && cm?.isActiveNetworkMetered == true) {
+    if (!running && ui.metered) {
         Text(
             text = stringResource(R.string.firmware_metered, totalStr),
             color = IpaBoxThemeTokens.status.warning,
@@ -806,36 +864,40 @@ private fun FirmwareStepContent(
         )
     }
 
-    val dlStatus = FirmwareDownload.status
-    val doneBytes = if (running) dlStatus.done else haveBytes
+    val doneBytes = if (running) ui.dlDone else haveBytes
     val fraction = (doneBytes.toFloat() / FirmwareDownload.TOTAL.toFloat()).coerceIn(0f, 1f)
-    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+    if (running && (ui.dlPhase == FirmwareDownload.Phase.CONNECTING || ui.dlPhase == FirmwareDownload.Phase.VERIFYING)) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    } else {
+        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+    }
+    val pctText = String.format(Locale.ROOT, "%.1f%%", fraction * 100f)
     Text(
-        text = stringResource(R.string.firmware_progress, Setup.bytes(doneBytes), totalStr),
+        text = "${stringResource(R.string.firmware_progress, Setup.bytes(doneBytes), totalStr)} · $pctText",
         style = MaterialTheme.typography.bodyMedium,
     )
 
-    val (detailLine, detailColor) = when (dlStatus.phase) {
+    val (detailLine, detailColor) = when (ui.dlPhase) {
         FirmwareDownload.Phase.CONNECTING ->
             stringResource(R.string.firmware_connecting) to MaterialTheme.colorScheme.onSurfaceVariant
         FirmwareDownload.Phase.DOWNLOADING -> {
-            val s = if (dlStatus.speed > 0f) {
+            val s = if (ui.dlSpeed > 0.0) {
                 stringResource(
                     R.string.firmware_speed,
-                    Setup.bytes(dlStatus.speed.toLong()),
-                    Setup.duration(context, ((FirmwareDownload.TOTAL - doneBytes) / dlStatus.speed).toLong()),
+                    Setup.bytes(ui.dlSpeed.toLong()),
+                    Setup.duration(context, ((FirmwareDownload.TOTAL - doneBytes) / ui.dlSpeed).toLong()),
                 )
             } else ""
             s to MaterialTheme.colorScheme.onSurfaceVariant
         }
         FirmwareDownload.Phase.WAITING ->
-            stringResource(R.string.firmware_waiting, dlStatus.retryIn) to IpaBoxThemeTokens.status.warning
+            stringResource(R.string.firmware_waiting, ui.dlRetryIn) to IpaBoxThemeTokens.status.warning
         FirmwareDownload.Phase.VERIFYING ->
             stringResource(R.string.firmware_verifying) to MaterialTheme.colorScheme.onSurfaceVariant
         FirmwareDownload.Phase.PAUSED ->
             stringResource(R.string.firmware_paused) to MaterialTheme.colorScheme.onSurfaceVariant
         FirmwareDownload.Phase.FAILED -> {
-            val errMsg = if (dlStatus.noSpace) stringResource(R.string.firmware_no_space) else dlStatus.error
+            val errMsg = if (ui.dlNoSpace) stringResource(R.string.firmware_no_space) else (ui.dlError ?: "")
             stringResource(R.string.firmware_error, errMsg) to IpaBoxThemeTokens.status.error
         }
         else -> "" to MaterialTheme.colorScheme.onSurfaceVariant
@@ -853,11 +915,11 @@ private fun FirmwareStepContent(
         OutlinedButton(onClick = onPause) {
             Text(stringResource(R.string.firmware_pause))
         }
-    } else if (!Setup.storageOk(context)) {
+    } else if (!ui.storageOk) {
         Text(
             text = stringResource(
                 R.string.device_storage_low,
-                Setup.bytes(Setup.freeStorage(context)),
+                Setup.bytes(ui.freeBytes),
                 Setup.bytes(Setup.STORAGE_NEEDED),
             ),
             color = IpaBoxThemeTokens.status.error,
@@ -874,24 +936,23 @@ private fun FirmwareStepContent(
 }
 
 @Composable
-private fun InstallProgressBlock() {
+private fun InstallProgressBlock(ui: FirmwareUiState) {
     val context = LocalContext.current
-    val instStatus = FirmwareInstall.status
-    val active = DownloadService.installing()
+    val active = ui.installing
     val total = FirmwareInstall.total().toFloat().coerceAtLeast(1f)
-    val fraction = if (active) (instStatus.done.toFloat() / total).coerceIn(0f, 1f) else 0f
+    val fraction = if (active) (ui.instDone.toFloat() / total).coerceIn(0f, 1f) else 0f
     val pct = (fraction * 100f).toInt()
 
     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
     if (active) {
         Text(
-            text = "${SetupActivity.installStep(context)} · $pct %",
+            text = "${ui.instStep} · $pct %",
             style = MaterialTheme.typography.bodyMedium,
         )
-        val detail = if (instStatus.rate > 0f) {
+        val detail = if (ui.instRate > 0.0) {
             stringResource(
                 R.string.time_left,
-                Setup.duration(context, ((FirmwareInstall.total() - instStatus.done) / instStatus.rate).toLong()),
+                Setup.duration(context, ((FirmwareInstall.total() - ui.instDone) / ui.instRate).toLong()),
             )
         } else {
             stringResource(R.string.install_keep_open)
