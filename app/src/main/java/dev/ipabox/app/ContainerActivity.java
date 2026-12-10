@@ -3,7 +3,9 @@
 package dev.ipabox.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.WindowInsets;
@@ -63,10 +65,39 @@ public final class ContainerActivity extends Activity {
         if (intent == null) return;
         IpaInstaller.handle(this, intent, null);
         String bundle = intent.getStringExtra(EXTRA_BUNDLE_ID);
+        String appName = intent.getStringExtra(EXTRA_APP_NAME);
         if (bundle != null && !bundle.isEmpty()) {
+            updateRecentsIdentity(bundle, appName);
             pendingBundleId = bundle;
             if (homeReady != null && homeReady.isReadyNow()) dispatchPendingLaunch();
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void updateRecentsIdentity(String bundleId, String fallbackName) {
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            AppRegistry.AppInfo matched = null;
+            for (AppRegistry.AppInfo info : AppRegistry.scanUserApps(app)) {
+                if (bundleId.equals(info.bundleId)) {
+                    matched = info;
+                    break;
+                }
+            }
+            String label = (fallbackName != null && !fallbackName.isEmpty())
+                    ? fallbackName
+                    : (matched != null ? matched.displayName : bundleId);
+            Bitmap icon = null;
+            if (matched != null) {
+                icon = matched.icon != null ? matched.icon : HomeShortcuts.buildBadgedAdaptiveBitmap(matched);
+            }
+            final Bitmap finalIcon = icon;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    setTaskDescription(new ActivityManager.TaskDescription(label, finalIcon));
+                }
+            });
+        }, "recents-meta").start();
     }
 
     private synchronized void dispatchPendingLaunch() {

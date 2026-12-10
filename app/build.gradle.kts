@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import java.io.File
+import java.util.Properties
 import java.util.zip.ZipFile
 
 plugins {
@@ -9,6 +10,19 @@ plugins {
 }
 
 val stagedRuntimeDir = layout.buildDirectory.asFile.get().resolve("staged-runtime")
+
+val keystoreProps = Properties()
+val keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.isFile) {
+    keystorePropsFile.inputStream().use { keystoreProps.load(it) }
+}
+val releaseStorePath = System.getenv("IPABOX_KEYSTORE_PATH")
+    ?: keystoreProps.getProperty("storeFile")
+val releaseStoreFile = releaseStorePath?.let { p ->
+    val f = File(p)
+    if (f.isAbsolute) f else rootProject.file(p)
+}
+val hasReleaseKeystore = releaseStoreFile?.isFile == true
 
 android {
     namespace = "dev.ipabox.app"
@@ -22,11 +36,37 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 5
-        versionName = "0.3.1"
+        versionCode = 6
+        versionName = "0.4.0"
 
         ndk {
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    if (hasReleaseKeystore) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = System.getenv("IPABOX_KEYSTORE_PASS")
+                    ?: keystoreProps.getProperty("storePassword")
+                keyAlias = System.getenv("IPABOX_KEY_ALIAS")
+                    ?: keystoreProps.getProperty("keyAlias")
+                keyPassword = System.getenv("IPABOX_KEY_PASS")
+                    ?: keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = signingConfigs.getByName(if (hasReleaseKeystore) "release" else "debug")
         }
     }
 

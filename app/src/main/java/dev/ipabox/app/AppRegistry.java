@@ -185,6 +185,43 @@ final class AppRegistry {
         return freed;
     }
 
+    static final class StorageStats {
+        final long runtimeBytes;
+        final long appsBytes;
+        final long dataBytes;
+        final long cacheBytes;
+
+        StorageStats(long runtimeBytes, long appsBytes, long dataBytes, long cacheBytes) {
+            this.runtimeBytes = runtimeBytes;
+            this.appsBytes = appsBytes;
+            this.dataBytes = dataBytes;
+            this.cacheBytes = cacheBytes;
+        }
+    }
+
+    static StorageStats computeStorageStats(Context c) {
+        File home = Kernel.home(c);
+        File root = new File(home, "root");
+        long apps = dirSize(new File(root, "private/var/containers/Bundle/Application"));
+        long data = dirSize(new File(root, "private/var/mobile/Containers/Data/Application"));
+        long totalRoot = dirSize(root);
+        long runtime = Math.max(0L, totalRoot - apps - data);
+
+        long cache = 0L;
+        File inbox = new File(root, "private/var/mobile/Media/iDroidInbox");
+        File[] inboxFiles = inbox.listFiles();
+        if (inboxFiles != null) {
+            for (File f : inboxFiles) {
+                if (f.getName().endsWith(".part")) cache += dirSize(f);
+            }
+        }
+        for (String name : new String[] {"gpu-cache", "reims-cache", "shader-cache", "vk-pipeline-cache", "ikernel.log", "gpu-host.log"}) {
+            File f = new File(home, name);
+            if (f.exists()) cache += dirSize(f);
+        }
+        return new StorageStats(runtime, apps, data, cache);
+    }
+
     private static boolean hasCanonicalParent(File child, File expectedParent) {
         try {
             File parent = child.getCanonicalFile().getParentFile();

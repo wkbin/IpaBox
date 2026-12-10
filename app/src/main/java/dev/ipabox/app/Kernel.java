@@ -44,8 +44,14 @@ final class Kernel {
 
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
-        if (process != null && process.isAlive()) return State.RUNNING;
-        if (panelAnswers()) return State.RUNNING;
+        if (process != null && process.isAlive()) {
+            if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
+            return State.RUNNING;
+        }
+        if (panelAnswers()) {
+            if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
+            return State.RUNNING;
+        }
         killAll();
         File home = home(c);
         HomeReady.forget(c);
@@ -66,6 +72,7 @@ final class Kernel {
                     .redirectOutput(new File(home, "ikernel.log"))
                     .start();
             Log.i(TAG, "booted: " + ikernel);
+            if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
             return State.RUNNING;
         } catch (IOException e) {
             Log.e(TAG, "cannot start ikernel", e);
@@ -86,6 +93,7 @@ final class Kernel {
     }
 
     static synchronized void shutdown() {
+        ContainerKeepAliveService.stopRunningInstance();
         killAll();
         process = null;
     }

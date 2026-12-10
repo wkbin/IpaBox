@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings as AndroidSettings
 import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -230,6 +231,8 @@ private fun SettingsScreen(
             when (page) {
                 SettingsActivity.Page.MAIN -> {
                     var running by remember { mutableStateOf(false) }
+                    var keepAlive by remember { mutableStateOf(ContainerSettings.isKeepAliveEnabled(context)) }
+                    var storageStats by remember { mutableStateOf<AppRegistry.StorageStats?>(null) }
                     var gpuEnabled by remember { mutableStateOf(ContainerSettings.isGpuEnabled(context)) }
                     var hzEnabled by remember { mutableStateOf(ContainerSettings.isHighRefreshEnabled(context)) }
                     var disableBackdrop by remember {
@@ -265,7 +268,11 @@ private fun SettingsScreen(
                     }
 
                     LaunchedEffect(Unit) {
-                        running = withContext(Dispatchers.IO) { Kernel.isRunning() }
+                        val (isUp, stats) = withContext(Dispatchers.IO) {
+                            Kernel.isRunning() to AppRegistry.computeStorageStats(appContext)
+                        }
+                        running = isUp
+                        storageStats = stats
                         if (ContainerSettings.isDevBridgeEnabled(context) && !DevBridgeService.isRunning()) {
                             DevBridgeService.start(context)
                             delay(250)
@@ -324,19 +331,79 @@ private fun SettingsScreen(
                             )
                         }
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_keep_alive),
+                            detail = stringResource(R.string.settings_keep_alive_detail),
+                            checked = keepAlive,
+                            onCheckedChange = { on ->
+                                keepAlive = on
+                                ContainerSettings.setKeepAliveEnabled(context, on)
+                                if (on) {
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    if (running) ContainerKeepAliveService.start(context)
+                                } else {
+                                    ContainerKeepAliveService.stop(context)
+                                }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        val statsText = storageStats?.let { st ->
+                            stringResource(
+                                R.string.settings_storage_detail,
+                                Setup.bytes(st.runtimeBytes),
+                                Setup.bytes(st.appsBytes),
+                                Setup.bytes(st.dataBytes),
+                                Setup.bytes(st.cacheBytes),
+                            )
+                        } ?: stringResource(R.string.settings_storage_calculating)
+                        SettingsClickRow(
+                            title = stringResource(R.string.settings_storage_label),
+                            detail = statsText,
+                            onClick = {
+                                scope.launch {
+                                    storageStats = withContext(Dispatchers.IO) {
+                                        AppRegistry.computeStorageStats(appContext)
+                                    }
+                                }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                         SettingsClickRow(
                             title = stringResource(R.string.settings_clear_cache),
                             detail = stringResource(R.string.settings_clear_cache_detail),
                             onClick = {
                                 scope.launch(Dispatchers.IO) {
                                     val freed = AppRegistry.clearContainerCache(appContext)
+                                    val updatedStats = AppRegistry.computeStorageStats(appContext)
                                     withContext(Dispatchers.Main) {
+                                        storageStats = updatedStats
                                         Toast.makeText(
                                             context,
                                             context.getString(R.string.settings_cache_cleared, Setup.bytes(freed)),
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
+                                }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsClickRow(
+                            title = stringResource(R.string.settings_app_permissions),
+                            detail = stringResource(R.string.settings_app_permissions_detail),
+                            onClick = {
+                                try {
+                                    context.startActivity(
+                                        Intent(
+                                            AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null),
+                                        ),
+                                    )
+                                } catch (_: RuntimeException) {
+                                    context.startActivity(Intent(AndroidSettings.ACTION_SETTINGS))
                                 }
                             },
                         )

@@ -8,6 +8,9 @@ tmp/
 *.dex
 *.class
 *.keystore
+*.jks
+keystore/
+keystore.properties
 local.properties
 .idea/
 *.iml

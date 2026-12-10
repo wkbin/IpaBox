@@ -20,6 +20,7 @@ final class ContainerSettings {
     private static final String KEY_DEV_BRIDGE = "dev_bridge_enabled";
     private static final String KEY_DEV_LAN = "dev_bridge_lan";
     private static final String KEY_DEV_TOKEN = "dev_bridge_token";
+    private static final String KEY_KEEP_ALIVE = "container_keep_alive";
 
     private ContainerSettings() { }
 
@@ -65,6 +66,14 @@ final class ContainerSettings {
 
     static void setDevBridgeLanAllowed(Context c, boolean allowed) {
         prefs(c).edit().putBoolean(KEY_DEV_LAN, allowed).apply();
+    }
+
+    static boolean isKeepAliveEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_KEEP_ALIVE, true);
+    }
+
+    static void setKeepAliveEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_KEEP_ALIVE, enabled).apply();
     }
 
     static synchronized String getDevBridgeToken(Context c) {

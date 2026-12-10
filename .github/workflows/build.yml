@@ -27,25 +27,24 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Setup Android NDK r29 and SDK 36
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Setup Android NDK r29 and SDK 37
         run: |
           SDK="$ANDROID_HOME"
           "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" >/dev/null
       - name: Build Android JNI libs
         run: |
           ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash scripts/build-native.sh
-      - name: Compile Android resources and Java sources
+      - name: Run JVM unit tests (BinaryPlist + ApplePng)
         run: |
-          SDK="$ANDROID_HOME"
-          BT="$SDK/build-tools/36.0.0"
-          JAR="$SDK/platforms/android-36/android.jar"
-          mkdir -p build/ci/res build/ci/gen build/ci/classes build/ci/dex
-          "$BT/aapt2" compile --dir app/res -o build/ci/res.zip
-          "$BT/aapt2" link --debug-mode -o build/ci/base.apk -I "$JAR" --manifest app/AndroidManifest.xml --java build/ci/gen build/ci/res.zip
-          javac --release 8 -Xlint:-options -cp "$JAR" -d build/ci/classes $(find app/src build/ci/gen -name '*.java')
-          "$BT/d8" --lib "$JAR" --min-api 26 --output build/ci/dex $(find build/ci/classes -name '*.class')
-      - name: Run BinaryPlist unit test
-        run: |
+          mkdir -p build/ci/classes build/ci/fixtures
+          javac --release 8 -d build/ci/classes \
+            app/src/main/java/dev/ipabox/app/BinaryPlist.java \
+            app/src/main/java/dev/ipabox/app/ApplePng.java \
+            tests/TestBinaryPlist.java \
+            tests/TestApplePng.java
           python3 - <<'PY'
           import plistlib, pathlib
           data = {
@@ -56,8 +55,14 @@ jobs:
               "UIDeviceFamily": [1, 2],
               "LSRequiresIPhoneOS": True,
           }
-          pathlib.Path("build/ci/test_bin.plist").write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
-          pathlib.Path("build/ci/test_xml.plist").write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
+          pathlib.Path("build/ci/fixtures/test_bin.plist").write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
+          pathlib.Path("build/ci/fixtures/test_xml.plist").write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
           PY
-          javac --release 8 -cp build/ci/classes -d build/ci/classes tests/TestBinaryPlist.java
-          java -cp build/ci/classes TestBinaryPlist build/ci/test_bin.plist build/ci/test_xml.plist
+          java -cp build/ci/classes TestBinaryPlist build/ci/fixtures/test_bin.plist build/ci/fixtures/test_xml.plist
+          java -cp build/ci/classes TestApplePng
+      - name: Run CLI unit tests (ipabox-dev)
+        run: python3 tests/test_dev_bridge_cli.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipabox-native-arm64
+          path: build/native/*.so

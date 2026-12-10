@@ -686,6 +686,20 @@ private fun BackgroundStepContent(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        FilledTonalButton(onClick = {
+            try {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null),
+                    ),
+                )
+            } catch (_: RuntimeException) {
+                onOpenSettings(Settings.ACTION_SETTINGS)
+            }
+        }) {
+            Text(stringResource(R.string.settings_open_app_info))
+        }
     }
 }
 

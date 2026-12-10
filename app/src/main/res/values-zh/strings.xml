@@ -214,4 +214,17 @@
     <string name="notification_channel_dev_bridge">开发者调试桥</string>
     <string name="notification_title_dev_bridge">IpaBox 开发者调试桥运行中</string>
     <string name="notification_text_dev_bridge">正在监听 %1$s</string>
+
+    <!-- 后台保活、存储统计与系统权限直达。 -->
+    <string name="settings_keep_alive">容器后台常驻保活</string>
+    <string name="settings_keep_alive_detail">容器运行时显示常驻通知，防止被 vivo/小米/OPPO 系统杀后台（秒开热启动）</string>
+    <string name="settings_storage_label">容器存储占用</string>
+    <string name="settings_storage_calculating">正在统计占用空间…</string>
+    <string name="settings_storage_detail">运行时 %1$s · 应用 %2$s · 数据 %3$s · 缓存 %4$s</string>
+    <string name="settings_app_permissions">系统应用权限设置</string>
+    <string name="settings_app_permissions_detail">一键前往开启「桌面快捷方式」、「自启动」与后台高耗电</string>
+    <string name="settings_open_app_info">打开应用权限设置</string>
+    <string name="notification_channel_keep_alive">运行中的容器</string>
+    <string name="notification_title_keep_alive">IpaBox 容器正在运行</string>
+    <string name="notification_text_keep_alive">热启动已就绪 · 点击返回容器主页</string>
 </resources>

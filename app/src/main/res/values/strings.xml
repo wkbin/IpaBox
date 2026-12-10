@@ -214,4 +214,17 @@
     <string name="notification_channel_dev_bridge">Developer Debug Bridge</string>
     <string name="notification_title_dev_bridge">IpaBox Developer Bridge active</string>
     <string name="notification_text_dev_bridge">Listening on %1$s</string>
+
+    <!-- Keep-alive service, storage breakdown, and app permissions. -->
+    <string name="settings_keep_alive">Keep container warm in background</string>
+    <string name="settings_keep_alive_detail">Show persistent notification while running so OEM battery managers keep apps instant</string>
+    <string name="settings_storage_label">Container Storage</string>
+    <string name="settings_storage_calculating">Calculating storage…</string>
+    <string name="settings_storage_detail">Runtime %1$s · Apps %2$s · Data %3$s · Cache %4$s</string>
+    <string name="settings_app_permissions">System app permissions</string>
+    <string name="settings_app_permissions_detail">Enable Home Screen shortcuts, Auto-start, and Background activity</string>
+    <string name="settings_open_app_info">Open App Permissions</string>
+    <string name="notification_channel_keep_alive">Running Container</string>
+    <string name="notification_title_keep_alive">IpaBox container running</string>
+    <string name="notification_text_keep_alive">Warm launch ready · Tap to return home</string>
 </resources>
