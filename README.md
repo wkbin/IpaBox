@@ -46,24 +46,27 @@ ANDROID_NDK=/path/to/android-ndk-r29 bash scripts/build-native.sh
 ```powershell
 pwsh -File scripts/build-apk.ps1
 ```
-Output: `build/apk/IpaBox-v0.3.apk`.
+Output: `build/apk/IpaBox-v0.3.1.apk`.
 
-### Developer Debugging from Mac / PC (`tools/ipabox-dev`)
+### Developer Debugging from Mac / PC (Zero Repo Needed for End Users)
 
-Enable **Developer Debug Bridge** in **Settings** inside IpaBox on your Android phone:
+Enable **Developer Debug Bridge** in **Settings** inside any installed IpaBox APK:
 
-- **USB (`adb forward`, recommended — no LAN exposure)**:
-  ```bash
-  adb forward tcp:8765 tcp:8765
-  python3 tools/ipabox-dev status
-  python3 tools/ipabox-dev build-run --project MyApp.xcodeproj --scheme MyApp
-  python3 tools/ipabox-dev logs -f
-  ```
-- **Wi-Fi LAN** (enable *Allow Wi-Fi / LAN connections* in Settings to reveal host IP & token):
-  ```bash
-  python3 tools/ipabox-dev --host 192.168.1.50 --token <16-char-token> install MyApp.ipa --launch
-  ```
-- **Xcode Run Script Phase tip**: Add a post-build script phase checking `if [ -n "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" ]; then python3 /path/to/IpaBox/tools/ipabox-dev install "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" --launch; fi` to deploy straight from Xcode builds.
+1. **Browser Web Console (Zero Tools Needed)**:
+   - USB: `adb forward tcp:8765 tcp:8765`, then open `http://127.0.0.1:8765` in Safari/Chrome to drag-and-drop `.ipa` files, manage apps, and view live logs.
+   - Wi-Fi LAN: enable *Allow Wi-Fi / LAN connections* in Settings, open `http://<phone-ip>:8765`, and paste the 16-char pairing token.
+2. **Mac CLI (`ipabox-dev` served directly from the phone APK)**:
+   ```bash
+   adb forward tcp:8765 tcp:8765
+   curl -fsSL http://127.0.0.1:8765/tools/ipabox-dev -o ~/.local/bin/ipabox-dev && chmod +x ~/.local/bin/ipabox-dev
+   ipabox-dev build-run --project MyApp.xcodeproj --scheme MyApp
+   ipabox-dev logs -f
+   ```
+3. **Plain `curl` push (works from anywhere)**:
+   ```bash
+   curl -X POST --data-binary @MyApp.ipa "http://127.0.0.1:8765/v1/install?launch=1"
+   ```
+4. **Xcode Run Script Phase tip**: Add a post-build script phase checking `if [ -x ~/.local/bin/ipabox-dev ] && [ -n "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" ]; then ~/.local/bin/ipabox-dev install "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" --launch; fi` to deploy straight from Xcode builds.
 
 ### iOS Guest Daemon (macOS + Xcode iOS SDK)
 ```bash

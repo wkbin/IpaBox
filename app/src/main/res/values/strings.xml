@@ -205,6 +205,7 @@
     <string name="settings_dev_lan">Allow Wi-Fi / LAN connections</string>
     <string name="settings_dev_lan_detail">Off = USB adb forward only (recommended). On = bind LAN with token</string>
     <string name="settings_dev_endpoint">Listening on %1$s</string>
+    <string name="settings_dev_console_url">Web Console: %1$s (open in browser for drag-and-drop IPA install, no repo needed)</string>
     <string name="settings_dev_token_label">Pairing token: %1$s</string>
     <string name="settings_dev_copy">Copy command</string>
     <string name="settings_dev_regen_token">Regenerate token</string>

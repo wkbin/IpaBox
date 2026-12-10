@@ -22,8 +22,8 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.3.1"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -61,6 +61,7 @@ val ipaboxNativeDirProp = providers.gradleProperty("ipabox.nativeDir")
 val daemonBinProp = providers.gradleProperty("ipabox.daemonBin")
     .orElse(rootProject.layout.projectDirectory.file("build/guest/ipabox-daemon").asFile.absolutePath)
 val rootLicenseFile = rootProject.layout.projectDirectory.file("LICENSE")
+val cliToolFile = rootProject.layout.projectDirectory.file("tools/ipabox-dev")
 
 val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
     inputs.property("upstreamApk", upstreamApkProp)
@@ -68,10 +69,12 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
     inputs.property("ipaboxNativeDir", ipaboxNativeDirProp)
     inputs.property("daemonBin", daemonBinProp)
     inputs.file(rootLicenseFile)
+    inputs.file(cliToolFile)
     outputs.dir(stagedRuntimeDir)
 
     val outRoot = stagedRuntimeDir
     val licenseSrc = rootLicenseFile.asFile
+    val cliSrc = cliToolFile.asFile
 
     doLast {
         val upstreamApk = File(upstreamApkProp.get())
@@ -145,6 +148,14 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
         }
         licenseSrc.copyTo(File(assetsRoot, "LICENSE"), overwrite = true)
 
+        if (!cliSrc.isFile) {
+            throw GradleException("Missing tools/ipabox-dev: ${cliSrc.absolutePath}")
+        }
+        val cliDst = File(assetsRoot, "tools/ipabox-dev")
+        cliDst.parentFile?.mkdirs()
+        // Normalize CRLF -> LF so macOS/Linux users can run `chmod +x ipabox-dev` directly.
+        cliDst.writeText(cliSrc.readText(Charsets.UTF_8).replace("\r\n", "\n"), Charsets.UTF_8)
+
         if (daemonBin.isFile) {
             val dst = File(assetsRoot, "daemon/ipabox-daemon")
             dst.parentFile?.mkdirs()
@@ -163,6 +174,7 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
             File(assetsRoot, "audio/iDroidAudio.driver/iDroidAudio"),
             File(assetsRoot, "installer/idroid-installd"),
             File(assetsRoot, "LICENSE"),
+            File(assetsRoot, "tools/ipabox-dev"),
         )
         val missing = requiredFiles.filterNot { it.isFile }
         if (missing.isNotEmpty()) {

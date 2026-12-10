@@ -423,10 +423,15 @@ private fun SettingsScreen(
 
                     if (devBridgeEnabled || devRunning) {
                         val hostOnly = devEndpoint.substringBefore(':')
+                        val port = ContainerSettings.DEV_BRIDGE_PORT
+                        val consoleUrl = if (devLanAllowed) "http://$devEndpoint" else "http://127.0.0.1:$port"
                         val cmdSnippet = if (devLanAllowed) {
-                            "python3 tools/ipabox-dev --host $hostOnly --token $devToken status"
+                            "curl -fsSL $consoleUrl/tools/ipabox-dev -o ~/.local/bin/ipabox-dev && chmod +x ~/.local/bin/ipabox-dev\n" +
+                                "ipabox-dev --host $hostOnly --token $devToken build-run --project App.xcodeproj --scheme App"
                         } else {
-                            "adb forward tcp:${ContainerSettings.DEV_BRIDGE_PORT} tcp:${ContainerSettings.DEV_BRIDGE_PORT}\npython3 tools/ipabox-dev status"
+                            "adb forward tcp:$port tcp:$port\n" +
+                                "curl -fsSL $consoleUrl/tools/ipabox-dev -o ~/.local/bin/ipabox-dev && chmod +x ~/.local/bin/ipabox-dev\n" +
+                                "ipabox-dev build-run --project App.xcodeproj --scheme App"
                         }
                         Card(
                             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -443,6 +448,11 @@ private fun SettingsScreen(
                                     ),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = IpaBoxThemeTokens.status.ok,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_dev_console_url, consoleUrl),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
                                     text = stringResource(R.string.settings_dev_token_label, devToken),

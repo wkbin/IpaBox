@@ -205,6 +205,7 @@
     <string name="settings_dev_lan">允许局域网 Wi-Fi 连接</string>
     <string name="settings_dev_lan_detail">关闭 = 仅允许 USB adb 转发（推荐）；开启 = 监听局域网并校验令牌</string>
     <string name="settings_dev_endpoint">正在监听：%1$s</string>
+    <string name="settings_dev_console_url">网页控制台：%1$s（浏览器打开即可拖入 IPA 安装和看日志，无需源码）</string>
     <string name="settings_dev_token_label">配对令牌：%1$s</string>
     <string name="settings_dev_copy">复制命令</string>
     <string name="settings_dev_regen_token">重置令牌</string>

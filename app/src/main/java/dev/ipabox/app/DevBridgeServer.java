@@ -153,6 +153,31 @@ final class DevBridgeServer {
                 }
             }
 
+            String path = rawTarget;
+            Map<String, String> query = new HashMap<>();
+            int qIdx = rawTarget.indexOf('?');
+            if (qIdx >= 0) {
+                path = rawTarget.substring(0, qIdx);
+                parseQuery(rawTarget.substring(qIdx + 1), query);
+            }
+
+            if ("GET".equals(method) && ("/".equals(path) || "/index.html".equals(path))) {
+                serveAsset(out, "dev-console.html", "text/html; charset=utf-8", null);
+                return;
+            }
+            if ("GET".equals(method) && "/tools/ipabox-dev".equals(path)) {
+                serveAsset(out, "tools/ipabox-dev", "text/x-python; charset=utf-8",
+                        "attachment; filename=\"ipabox-dev\"");
+                return;
+            }
+
+            String origin = headers.get("origin");
+            if (origin != null && !isAllowedOrigin(origin, headers.get("host"), port)) {
+                writeJson(out, 403, "Forbidden",
+                        "{\"ok\":false,\"error\":\"Cross-origin request rejected\"}");
+                return;
+            }
+
             String supplied = extractToken(headers);
             boolean tokenRequired = allowLan || !isLoopback;
             if ((tokenRequired && !constantTimeEquals(token, supplied))
@@ -160,14 +185,6 @@ final class DevBridgeServer {
                 writeJson(out, 401, "Unauthorized",
                         "{\"ok\":false,\"error\":\"Invalid or missing developer token\"}");
                 return;
-            }
-
-            String path = rawTarget;
-            Map<String, String> query = new HashMap<>();
-            int qIdx = rawTarget.indexOf('?');
-            if (qIdx >= 0) {
-                path = rawTarget.substring(0, qIdx);
-                parseQuery(rawTarget.substring(qIdx + 1), query);
             }
 
             dispatch(method, path, query, headers, in, out, s);
@@ -614,6 +631,44 @@ final class DevBridgeServer {
         out.write(hdr.getBytes(StandardCharsets.US_ASCII));
         out.write(bytes);
         out.flush();
+    }
+
+    private void serveAsset(OutputStream out, String assetPath, String contentType, String contentDisposition)
+            throws IOException {
+        byte[] bytes;
+        try (InputStream in = app.getAssets().open(assetPath)) {
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[16 * 1024];
+            for (int n; (n = in.read(chunk)) > 0; ) {
+                buf.write(chunk, 0, n);
+            }
+            bytes = buf.toByteArray();
+        } catch (IOException e) {
+            writeJson(out, 404, "Not Found", "{\"ok\":false,\"error\":\"Asset not found\"}");
+            return;
+        }
+        StringBuilder hdr = new StringBuilder();
+        hdr.append("HTTP/1.1 200 OK\r\n");
+        hdr.append("Content-Type: ").append(contentType).append("\r\n");
+        hdr.append("Content-Length: ").append(bytes.length).append("\r\n");
+        if (contentDisposition != null) {
+            hdr.append("Content-Disposition: ").append(contentDisposition).append("\r\n");
+        }
+        hdr.append("Cache-Control: no-store\r\n");
+        hdr.append("Connection: close\r\n\r\n");
+        out.write(hdr.toString().getBytes(StandardCharsets.US_ASCII));
+        out.write(bytes);
+        out.flush();
+    }
+
+    private static boolean isAllowedOrigin(String origin, String hostHeader, int port) {
+        String trimmed = origin.trim();
+        if (trimmed.equalsIgnoreCase("http://127.0.0.1:" + port)
+                || trimmed.equalsIgnoreCase("http://localhost:" + port)) {
+            return true;
+        }
+        return hostHeader != null && !hostHeader.isEmpty()
+                && trimmed.equalsIgnoreCase("http://" + hostHeader.trim());
     }
 
     private static String jsonStr(String s) {

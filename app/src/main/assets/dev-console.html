@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IpaBox Developer Console</title>
+  <style>
+    :root {
+      --bg: #0e1113;
+      --surface: #161b1e;
+      --surface2: #1f262a;
+      --border: #2c353a;
+      --text: #e6ece8;
+      --muted: #98a49c;
+      --accent: #3ddc84;
+      --accent-dark: #00391c;
+      --warn: #ffb340;
+      --err: #ff5449;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 24px; letter-spacing: -0.3px; }
+    .sub { color: var(--muted); font-size: 13px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .card h2 { margin: 0 0 10px; font-size: 16px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .spacer { flex: 1; }
+    input[type="text"], input[type="password"], select {
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); }
+    button, .btn-link {
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button:hover, .btn-link:hover { border-color: var(--accent); }
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-dark);
+      border-color: var(--accent);
+    }
+    button.danger { color: var(--err); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--muted); display: inline-block;
+    }
+    .dot.ok { background: var(--accent); }
+    .dot.warn { background: var(--warn); }
+    .dropzone {
+      border: 2px dashed var(--border);
+      border-radius: 14px;
+      padding: 24px 16px;
+      text-align: center;
+      transition: border-color 0.15s, background 0.15s;
+      cursor: pointer;
+    }
+    .dropzone.drag { border-color: var(--accent); background: rgba(61, 220, 132, 0.08); }
+    .progress {
+      width: 100%; height: 8px; border-radius: 99px;
+      background: var(--surface2); overflow: hidden; margin-top: 12px;
+    }
+    .progress > div { height: 100%; width: 0; background: var(--accent); transition: width 0.1s; }
+    .apps-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+      gap: 12px;
+    }
+    .app-item {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .app-name { font-weight: 700; font-size: 15px; }
+    .app-meta { color: var(--muted); font-size: 12px; word-break: break-all; }
+    pre {
+      background: #0a0d0f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+      overflow: auto;
+      margin: 8px 0 0;
+      color: #d6e2da;
+    }
+    #logBox { height: 260px; white-space: pre-wrap; word-break: break-word; }
+    .msg { font-size: 13px; color: var(--accent); margin-top: 8px; }
+    .msg.err { color: var(--err); }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>IpaBox 开发者控制台</h1>
+      <div class="sub" id="statusLine">正在连接容器…</div>
+    </div>
+    <div class="row">
+      <input id="tokenInput" type="password" placeholder="Wi-Fi 模式配对令牌 (USB 可留空)" style="width:230px" />
+      <button id="saveTokenBtn">应用令牌</button>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="row">
+      <span class="dot" id="statusDot"></span>
+      <strong id="containerSummary">状态未知</strong>
+      <div class="spacer"></div>
+      <button class="primary" id="startBtn">启动容器</button>
+      <button class="danger" id="stopBtn">停止容器</button>
+      <button id="refreshBtn">刷新</button>
+    </div>
+    <div class="msg" id="globalMsg"></div>
+  </section>
+
+  <section class="card">
+    <h2>拖拽或选择未加密 IPA 安装推送</h2>
+    <div class="dropzone" id="dropzone">
+      <div>把 <code>.ipa</code> 文件拖到这里，或点击选择本地文件</div>
+      <div class="sub" style="margin-top:6px">内置于手机 APK，无需下载 IpaBox 源码仓库</div>
+      <input id="fileInput" type="file" accept=".ipa,application/octet-stream,application/zip" hidden />
+    </div>
+    <div class="row" style="margin-top:12px">
+      <label class="row" style="gap:6px; cursor:pointer">
+        <input id="launchAfter" type="checkbox" checked />
+        <span>安装后自动拉起应用</span>
+      </label>
+      <div class="spacer"></div>
+      <span class="sub" id="uploadText"></span>
+    </div>
+    <div class="progress"><div id="uploadBar"></div></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="margin-bottom:10px">
+      <h2 style="margin:0">容器内已安装的 IPA 应用</h2>
+      <div class="spacer"></div>
+      <span class="sub" id="appCount"></span>
+    </div>
+    <div class="apps-grid" id="appsGrid"></div>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <h2 style="margin:0">实时日志</h2>
+      <div class="spacer"></div>
+      <select id="logSource">
+        <option value="ikernel">ikernel.log (系统/容器)</option>
+        <option value="gpu">gpu-host.log (GPU 渲染)</option>
+        <option value="crash">最新 CrashReporter</option>
+      </select>
+      <button class="primary" id="followBtn">实时跟踪</button>
+      <button id="clearLogBtn">清屏</button>
+    </div>
+    <pre id="logBox"></pre>
+  </section>
+
+  <section class="card">
+    <div class="row">
+      <h2 style="margin:0">Mac Xcode / 命令行一键工具（直接从手机获取）</h2>
+      <div class="spacer"></div>
+      <a class="btn-link primary" href="/tools/ipabox-dev" download="ipabox-dev">下载 ipabox-dev 脚本</a>
+    </div>
+    <pre id="cliSnippet"></pre>
+  </section>
+</div>
+
+<script>
+(() => {
+  const tokenInput = document.getElementById('tokenInput');
+  const statusLine = document.getElementById('statusLine');
+  const statusDot = document.getElementById('statusDot');
+  const containerSummary = document.getElementById('containerSummary');
+  const globalMsg = document.getElementById('globalMsg');
+  const appsGrid = document.getElementById('appsGrid');
+  const appCount = document.getElementById('appCount');
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const uploadBar = document.getElementById('uploadBar');
+  const uploadText = document.getElementById('uploadText');
+  const launchAfter = document.getElementById('launchAfter');
+  const logSource = document.getElementById('logSource');
+  const logBox = document.getElementById('logBox');
+  const followBtn = document.getElementById('followBtn');
+  const cliSnippet = document.getElementById('cliSnippet');
+
+  tokenInput.value = localStorage.getItem('ipabox_dev_token') || '';
+  let logAbort = null;
+
+  function setMsg(text, isErr) {
+    globalMsg.textContent = text || '';
+    globalMsg.className = isErr ? 'msg err' : 'msg';
+  }
+
+  function authHeaders() {
+    const t = tokenInput.value.trim();
+    return t ? { 'Authorization': 'Bearer ' + t } : {};
+  }
+
+  function fmtBytes(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(1) + ' GB';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB';
+    if (n >= 1e3) return (n / 1e3).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+
+  function updateSnippets() {
+    const origin = location.origin;
+    const t = tokenInput.value.trim();
+    const isLocal = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+    const tokFlag = (!isLocal && t) ? (' --token ' + t) : (!isLocal ? ' --token <手机设置里的16位令牌>' : '');
+    const hostFlag = isLocal ? '' : (' --host ' + location.hostname);
+    cliSnippet.textContent =
+      '# 1) Mac 从本手机直接拉取并安装命令行工具（无需克隆仓库）\n' +
+      'curl -fsSL ' + origin + '/tools/ipabox-dev -o ~/.local/bin/ipabox-dev && chmod +x ~/.local/bin/ipabox-dev\n\n' +
+      '# 2) Mac Xcode 编译并直接推送安装+拉起\n' +
+      'ipabox-dev' + hostFlag + tokFlag + ' build-run --project YourApp.xcodeproj --scheme YourApp\n\n' +
+      '# 3) 也可以完全不用任何工具，直接用 curl 推 IPA\n' +
+      'curl -X POST' + (t ? (' -H "Authorization: Bearer ' + t + '"') : '') +
+      ' --data-binary @MyApp.ipa "' + origin + '/v1/install?launch=1"';
+  }
+
+  async function api(method, path) {
+    const res = await fetch(path, { method, headers: authHeaders() });
+    const data = await res.json().catch(() => ({ ok: false, error: 'HTTP ' + res.status }));
+    if (res.status === 401) throw new Error('需要有效配对令牌：请在右上角填写手机设置页里的 16 位令牌');
+    if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  }
+
+  async function refreshStatus() {
+    try {
+      const s = await api('GET', '/v1/status');
+      statusLine.textContent = 'IpaBox v' + s.version + ' · 绑定 ' + s.bind + ' · GPU=' + (s.gpuEnabled ? '开' : '关');
+      statusDot.className = 'dot ' + (s.setupNeeded ? 'warn' : (s.containerRunning ? 'ok' : ''));
+      containerSummary.textContent = s.setupNeeded ? '尚未初始化运行时' : (s.containerRunning ? '容器运行中' : '容器已停止');
+      renderApps(s.apps || []);
+      setMsg('', false);
+    } catch (e) {
+      statusDot.className = 'dot warn';
+      containerSummary.textContent = '未连接 / 未认证';
+      setMsg(e.message, true);
+    }
+  }
+
+  function renderApps(apps) {
+    appCount.textContent = apps.length + ' 个应用';
+    appsGrid.innerHTML = '';
+    if (!apps.length) {
+      appsGrid.innerHTML = '<div class="sub">暂无已安装的 IPA 应用，可直接把 .ipa 拖到上方区域推送安装。</div>';
+      return;
+    }
+    for (const app of apps) {
+      const card = document.createElement('div');
+      card.className = 'app-item';
+
+      const name = document.createElement('div');
+      name.className = 'app-name';
+      name.textContent = app.name || app.bundleId;
+
+      const meta = document.createElement('div');
+      meta.className = 'app-meta';
+      meta.textContent = app.bundleId + ' · v' + (app.version || '-') + ' · 数据 ' + fmtBytes(app.dataBytes || 0);
+
+      const actions = document.createElement('div');
+      actions.className = 'row';
+
+      const runBtn = document.createElement('button');
+      runBtn.className = 'primary';
+      runBtn.textContent = '运行';
+      runBtn.onclick = () => runAction('POST', '/v1/apps/launch?bundleId=' + encodeURIComponent(app.bundleId), '已请求拉起 ' + app.name);
+
+      const clrBtn = document.createElement('button');
+      clrBtn.textContent = '清数据';
+      clrBtn.onclick = async () => {
+        if (!confirm('清除 ' + app.name + ' 的沙盒数据？')) return;
+        await runAction('POST', '/v1/apps/clear?bundleId=' + encodeURIComponent(app.bundleId), '已清除 ' + app.name + ' 数据');
+        refreshStatus();
+      };
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'danger';
+      delBtn.textContent = '卸载';
+      delBtn.onclick = async () => {
+        if (!confirm('卸载 ' + app.name + ' 及其全部数据？')) return;
+        await runAction('POST', '/v1/apps/uninstall?bundleId=' + encodeURIComponent(app.bundleId), '已卸载 ' + app.name);
+        refreshStatus();
+      };
+
+      actions.append(runBtn, clrBtn, delBtn);
+      card.append(name, meta, actions);
+      appsGrid.appendChild(card);
+    }
+  }
+
+  async function runAction(method, path, okMsg) {
+    try {
+      await api(method, path);
+      setMsg(okMsg, false);
+    } catch (e) {
+      setMsg(e.message, true);
+    }
+  }
+
+  function uploadIpa(file) {
+    if (!file) return;
+    uploadBar.style.width = '0%';
+    uploadText.textContent = '正在上传 ' + file.name + ' (' + fmtBytes(file.size) + ')…';
+    setMsg('', false);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/v1/install?launch=' + (launchAfter.checked ? '1' : '0'));
+    const t = tokenInput.value.trim();
+    if (t) xhr.setRequestHeader('Authorization', 'Bearer ' + t);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Filename', file.name);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        uploadBar.style.width = pct + '%';
+        uploadText.textContent = file.name + ' · ' + pct + '% (' + fmtBytes(ev.loaded) + ' / ' + fmtBytes(ev.total) + ')';
+      }
+    };
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}');
+        if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+          uploadBar.style.width = '100%';
+          uploadText.textContent = '完成: ' + (data.displayName || file.name) + ' (' + (data.bundleId || '-') + ')';
+          setMsg('推送安装成功！', false);
+          refreshStatus();
+          setTimeout(refreshStatus, 2500);
+        } else {
+          setMsg(data.error || ('安装失败 HTTP ' + xhr.status), true);
+        }
+      } catch (e) {
+        setMsg('解析响应失败: ' + e.message, true);
+      }
+    };
+    xhr.onerror = () => setMsg('网络上传失败', true);
+    xhr.send(file);
+  }
+
+  async function toggleLogs() {
+    if (logAbort) {
+      logAbort.abort();
+      logAbort = null;
+      followBtn.textContent = '实时跟踪';
+      return;
+    }
+    logAbort = new AbortController();
+    followBtn.textContent = '停止跟踪';
+    logBox.textContent = '';
+    const src = encodeURIComponent(logSource.value);
+    try {
+      const res = await fetch('/v1/logs?source=' + src + '&tail=32768&follow=1', {
+        headers: authHeaders(),
+        signal: logAbort.signal,
+      });
+      if (!res.ok) {
+        logBox.textContent = '读取日志失败 (HTTP ' + res.status + ')';
+        logAbort = null;
+        followBtn.textContent = '实时跟踪';
+        return;
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        logBox.textContent += dec.decode(value, { stream: true });
+        if (logBox.textContent.length > 200000) {
+          logBox.textContent = logBox.textContent.slice(-150000);
+        }
+        logBox.scrollTop = logBox.scrollHeight;
+      }
+    } catch (e) {
+      if (e.name !== 'AbortError') setMsg(e.message, true);
+    } finally {
+      logAbort = null;
+      followBtn.textContent = '实时跟踪';
+    }
+  }
+
+  document.getElementById('saveTokenBtn').onclick = () => {
+    localStorage.setItem('ipabox_dev_token', tokenInput.value.trim());
+    updateSnippets();
+    refreshStatus();
+  };
+  document.getElementById('startBtn').onclick = async () => {
+    await runAction('POST', '/v1/container/start', '容器启动请求已发送');
+    refreshStatus();
+  };
+  document.getElementById('stopBtn').onclick = async () => {
+    await runAction('POST', '/v1/container/stop', '容器已停止');
+    refreshStatus();
+  };
+  document.getElementById('refreshBtn').onclick = refreshStatus;
+  document.getElementById('clearLogBtn').onclick = () => { logBox.textContent = ''; };
+  followBtn.onclick = toggleLogs;
+
+  dropzone.onclick = () => fileInput.click();
+  fileInput.onchange = () => {
+    if (fileInput.files && fileInput.files[0]) uploadIpa(fileInput.files[0]);
+    fileInput.value = '';
+  };
+  dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add('drag'); };
+  dropzone.ondragleave = () => dropzone.classList.remove('drag');
+  dropzone.ondrop = (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('drag');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+      uploadIpa(e.dataTransfer.files[0]);
+    }
+  };
+
+  updateSnippets();
+  refreshStatus();
+})();
+</script>
+</body>
+</html>
