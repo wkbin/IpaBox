@@ -19,11 +19,11 @@
 ### Architecture
 
 - **`app/`** (`dev.ipabox.app`):
-  - `LauncherActivity`: Container dashboard displaying container runtime status, quick controls (Import IPA, Open iOS Desktop, Power Off), and a 2-column grid of installed user IPA apps + system apps.
-  - `ContainerActivity`: Full-screen zero-copy iOS display surface (`ASurfaceControl` over `SurfaceView`) with Android predictive-back-to-iOS gesture bridging, 120 Hz frame-rate lock, and direct `bundleID` launch signaling via `ContainerBridge`.
-  - `BinaryPlist` & `AppRegistry`: Pure-Java `bplist00` / XML `Info.plist` scanner reading bundle metadata and PNG icons from `MCMAppContainer` bundles.
-  - `IpaInstaller` & `InstallActivity`: Extracts `Payload/*.app` from `.ipa` archives shared or picked via Android SAF into `/private/var/mobile/Media/iDroidInbox`.
-  - `SettingsActivity` & `ContainerSettings`: Interactive runtime toggles (Hardware GPU Rendering, 120 Hz Refresh Rate Lock, Disable CA Backdrop Compute), container power controls, and ZIP log export (`ipabox-logs-*.zip`).
+  - `LauncherActivity.kt`, `SetupActivity.kt`, `SettingsActivity.kt`: Jetpack Compose (Material 3) pure container UI — IPA import/install, container start/stop/cache-clear, per-app sandbox data wipe & uninstall, and pinned Android Home Screen shortcuts (`HomeShortcuts` + `ApplePng` CgBI decoder) with an `iOS` corner badge.
+  - `DevBridgeServer.java` & `DevBridgeService.java`: Developer debugging foreground HTTP bridge (`127.0.0.1:8765` over USB `adb forward`, or optional token-authenticated LAN mode) for IPA uploads, instant launches, data/uninstall control, and live log streaming.
+  - `ContainerActivity.java`: Full-screen zero-copy iOS display surface (`ASurfaceControl` over `SurfaceView`) with Android predictive-back-to-iOS gesture bridging, 120 Hz frame-rate lock, and direct `bundleID` launch signaling via `ContainerBridge`.
+  - `BinaryPlist.java` & `AppRegistry.java`: Pure-Java `bplist00` / XML `Info.plist` scanner reading bundle metadata, `MCMMetadataIdentifier` data containers, and CgBI/standard PNG icons.
+  - `IpaInstaller.java` & `InstallActivity.java`: Extracts `Payload/*.app` from `.ipa` archives into `/private/var/mobile/Media/iDroidInbox`.
 - **`app/jni/`**:
   - `display_link.h`, `display.c` (`libipaboxpanel.so`), `display_relay.c` (`libipaboxrelay.so`) using isolated abstract socket names (`ipabox-display`, `@dev.ipabox.app.gpu`) and `ASurfaceTransaction_setFrameRateWithChangeStrategy(..., ALWAYS)`.
 - **`guest/ipabox-daemon/`**:
@@ -42,11 +42,28 @@
 ANDROID_NDK=/path/to/android-ndk-r29 bash scripts/build-native.sh
 ```
 
-### Android APK (Windows PowerShell + Android SDK build-tools 36 + JDK/JBR)
+### Android APK (Windows PowerShell + Gradle + Android SDK build-tools + JDK/JBR)
 ```powershell
 pwsh -File scripts/build-apk.ps1
 ```
-Output: `build/apk/IpaBox-v0.1.apk`.
+Output: `build/apk/IpaBox-v0.3.apk`.
+
+### Developer Debugging from Mac / PC (`tools/ipabox-dev`)
+
+Enable **Developer Debug Bridge** in **Settings** inside IpaBox on your Android phone:
+
+- **USB (`adb forward`, recommended — no LAN exposure)**:
+  ```bash
+  adb forward tcp:8765 tcp:8765
+  python3 tools/ipabox-dev status
+  python3 tools/ipabox-dev build-run --project MyApp.xcodeproj --scheme MyApp
+  python3 tools/ipabox-dev logs -f
+  ```
+- **Wi-Fi LAN** (enable *Allow Wi-Fi / LAN connections* in Settings to reveal host IP & token):
+  ```bash
+  python3 tools/ipabox-dev --host 192.168.1.50 --token <16-char-token> install MyApp.ipa --launch
+  ```
+- **Xcode Run Script Phase tip**: Add a post-build script phase checking `if [ -n "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" ]; then python3 /path/to/IpaBox/tools/ipabox-dev install "$TARGET_BUILD_DIR/$FULL_PRODUCT_NAME" --launch; fi` to deploy straight from Xcode builds.
 
 ### iOS Guest Daemon (macOS + Xcode iOS SDK)
 ```bash

@@ -10,7 +10,7 @@ $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 
 $NativeDir = Join-Path $Root "build\native"
-$OutApk = Join-Path $Root "build\apk\IpaBox-v0.2.1.apk"
+$OutApk = Join-Path $Root "build\apk\IpaBox-v0.3.apk"
 
 if (!(Test-Path "$NativeDir\libipaboxpanel.so") -or !(Test-Path "$NativeDir\libipaboxrelay.so")) {
     throw "Missing build/native/*.so; run scripts/build-native.sh in WSL first."

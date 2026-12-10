@@ -197,4 +197,20 @@
     <string name="licenses_missing">Build asset missing: %1$s</string>
     <string name="toggle_on">Enabled</string>
     <string name="toggle_off">Disabled</string>
+
+    <!-- Developer debugging bridge. -->
+    <string name="settings_dev_group">Developer Debugging (Mac / PC CLI)</string>
+    <string name="settings_dev_bridge">Developer Debug Bridge</string>
+    <string name="settings_dev_bridge_detail">Accept IPA pushes, launches, and live log streams on port 8765</string>
+    <string name="settings_dev_lan">Allow Wi-Fi / LAN connections</string>
+    <string name="settings_dev_lan_detail">Off = USB adb forward only (recommended). On = bind LAN with token</string>
+    <string name="settings_dev_endpoint">Listening on %1$s</string>
+    <string name="settings_dev_token_label">Pairing token: %1$s</string>
+    <string name="settings_dev_copy">Copy command</string>
+    <string name="settings_dev_regen_token">Regenerate token</string>
+    <string name="settings_dev_token_regenerated">Developer token regenerated.</string>
+    <string name="settings_dev_start_failed">Failed to start Debug Bridge: %1$s</string>
+    <string name="notification_channel_dev_bridge">Developer Debug Bridge</string>
+    <string name="notification_title_dev_bridge">IpaBox Developer Bridge active</string>
+    <string name="notification_text_dev_bridge">Listening on %1$s</string>
 </resources>

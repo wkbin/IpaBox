@@ -197,4 +197,20 @@
     <string name="licenses_missing">构建包中缺少：%1$s</string>
     <string name="toggle_on">已开启</string>
     <string name="toggle_off">已关闭</string>
+
+    <!-- 开发者调试桥。 -->
+    <string name="settings_dev_group">开发者调试（连接 Mac / PC）</string>
+    <string name="settings_dev_bridge">开启开发者调试桥</string>
+    <string name="settings_dev_bridge_detail">在本地端口 8765 接收构建推送、直启与实时日志流</string>
+    <string name="settings_dev_lan">允许局域网 Wi-Fi 连接</string>
+    <string name="settings_dev_lan_detail">关闭 = 仅允许 USB adb 转发（推荐）；开启 = 监听局域网并校验令牌</string>
+    <string name="settings_dev_endpoint">正在监听：%1$s</string>
+    <string name="settings_dev_token_label">配对令牌：%1$s</string>
+    <string name="settings_dev_copy">复制命令</string>
+    <string name="settings_dev_regen_token">重置令牌</string>
+    <string name="settings_dev_token_regenerated">已重新生成配对令牌。</string>
+    <string name="settings_dev_start_failed">调试桥启动失败：%1$s</string>
+    <string name="notification_channel_dev_bridge">开发者调试桥</string>
+    <string name="notification_title_dev_bridge">IpaBox 开发者调试桥运行中</string>
+    <string name="notification_text_dev_bridge">正在监听 %1$s</string>
 </resources>

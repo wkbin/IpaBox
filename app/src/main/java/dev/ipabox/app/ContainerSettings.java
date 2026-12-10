@@ -5,14 +5,21 @@ package dev.ipabox.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.security.SecureRandom;
+
 /**
- * Persisted container runtime and GPU toggles.
+ * Persisted container runtime, GPU, and developer debugging bridge settings.
  */
 final class ContainerSettings {
+    static final int DEV_BRIDGE_PORT = 8765;
+
     private static final String PREFS = "ipabox_settings";
     private static final String KEY_GPU = "gpu_enabled";
     private static final String KEY_HZ = "high_refresh_enabled";
     private static final String KEY_DISABLE_BACKDROP = "disable_backdrop_compute";
+    private static final String KEY_DEV_BRIDGE = "dev_bridge_enabled";
+    private static final String KEY_DEV_LAN = "dev_bridge_lan";
+    private static final String KEY_DEV_TOKEN = "dev_bridge_token";
 
     private ContainerSettings() { }
 
@@ -42,5 +49,40 @@ final class ContainerSettings {
 
     static void setDisableBackdropCompute(Context c, boolean disabled) {
         prefs(c).edit().putBoolean(KEY_DISABLE_BACKDROP, disabled).apply();
+    }
+
+    static boolean isDevBridgeEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_DEV_BRIDGE, false);
+    }
+
+    static void setDevBridgeEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_DEV_BRIDGE, enabled).apply();
+    }
+
+    static boolean isDevBridgeLanAllowed(Context c) {
+        return prefs(c).getBoolean(KEY_DEV_LAN, false);
+    }
+
+    static void setDevBridgeLanAllowed(Context c, boolean allowed) {
+        prefs(c).edit().putBoolean(KEY_DEV_LAN, allowed).apply();
+    }
+
+    static synchronized String getDevBridgeToken(Context c) {
+        String existing = prefs(c).getString(KEY_DEV_TOKEN, null);
+        if (existing != null && existing.length() == 16) return existing;
+        return regenerateDevBridgeToken(c);
+    }
+
+    static synchronized String regenerateDevBridgeToken(Context c) {
+        byte[] raw = new byte[8];
+        new SecureRandom().nextBytes(raw);
+        StringBuilder sb = new StringBuilder(16);
+        for (byte b : raw) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        String token = sb.toString();
+        prefs(c).edit().putString(KEY_DEV_TOKEN, token).apply();
+        return token;
     }
 }

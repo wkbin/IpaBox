@@ -20,6 +20,7 @@ import android.widget.Toast;
 import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,6 +28,7 @@ import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
@@ -40,6 +42,20 @@ final class IpaInstaller {
     private static final String TAG = "IpaBox";
     static final String ACTION = "dev.ipabox.app.INSTALL";
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+
+    static final class InstallResult {
+        final boolean ok;
+        final String error;
+        final String bundleId;
+        final String displayName;
+
+        InstallResult(boolean ok, String error, String bundleId, String displayName) {
+            this.ok = ok;
+            this.error = error;
+            this.bundleId = bundleId;
+            this.displayName = displayName;
+        }
+    }
 
     private IpaInstaller() { }
 
@@ -98,29 +114,95 @@ final class IpaInstaller {
         return true;
     }
 
+    static InstallResult installFile(Context c, File ipaFile, String displayName) {
+        if (ipaFile == null || !ipaFile.isFile()) {
+            return new InstallResult(false, "Missing IPA file", null, null);
+        }
+        String name = (displayName != null && !displayName.isEmpty()) ? displayName : ipaFile.getName();
+        File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
+        String entry = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
+        File part = new File(inbox, entry + ".part");
+        try {
+            if (!inbox.isDirectory() && !inbox.mkdirs()) {
+                return new InstallResult(false, "Cannot create inbox directory", null, null);
+            }
+            long size = ipaFile.length(), free = new StatFs(inbox.getPath()).getAvailableBytes();
+            if (size > 0 && size * 2 > free) {
+                return new InstallResult(false, c.getString(R.string.ipa_no_space, Setup.bytes(size * 2), Setup.bytes(free)), null, null);
+            }
+            int found;
+            try (InputStream raw = new FileInputStream(ipaFile)) {
+                found = unpackStream(raw, part);
+            }
+            if (found != 0) {
+                deleteAll(part);
+                return new InstallResult(false, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name), null, null);
+            }
+            String[] meta = readBundleMetadata(new File(part, "Payload"));
+            if (!part.renameTo(new File(inbox, entry))) {
+                deleteAll(part);
+                return new InstallResult(false, "Cannot finalize inbox entry", null, null);
+            }
+            wake(new File(inbox, ".wake"));
+            return new InstallResult(true, null, meta[0], meta[1] != null ? meta[1] : name);
+        } catch (IOException | RuntimeException e) {
+            Log.e(TAG, "cannot install uploaded IPA " + name, e);
+            deleteAll(part);
+            return new InstallResult(false, String.valueOf(e.getMessage()), null, null);
+        }
+    }
+
+    private static String[] readBundleMetadata(File payloadDir) {
+        String[] out = new String[] {null, null};
+        File[] items = payloadDir.listFiles();
+        if (items == null) return out;
+        for (File item : items) {
+            if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
+            File plist = new File(item, "Info.plist");
+            if (!plist.isFile()) continue;
+            try {
+                Map<String, Object> map = BinaryPlist.parse(plist);
+                out[0] = BinaryPlist.getString(map, "CFBundleIdentifier");
+                String dn = BinaryPlist.getString(map, "CFBundleDisplayName");
+                if (dn == null || dn.isEmpty()) dn = BinaryPlist.getString(map, "CFBundleName");
+                if (dn == null || dn.isEmpty()) {
+                    String n = item.getName();
+                    dn = n.endsWith(".app") ? n.substring(0, n.length() - 4) : n;
+                }
+                out[1] = dn;
+                return out;
+            } catch (IOException | RuntimeException ignored) { }
+        }
+        return out;
+    }
+
     private static int unpack(Context c, Uri uri, File to) throws IOException {
         try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("no stream");
-            ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
-            boolean any = false, payload = false;
-            byte[] buf = new byte[1 << 16];
-            for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
-                any = true;
-                if (!e.getName().startsWith("Payload/")) continue;
-                payload = true;
-                File f = new File(to, e.getName());
-                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
-                if (e.isDirectory()) {
-                    f.mkdirs();
-                    continue;
-                }
-                f.getParentFile().mkdirs();
-                try (OutputStream out = new FileOutputStream(f)) {
-                    for (int n; (n = zip.read(buf)) > 0; ) out.write(buf, 0, n);
-                }
-            }
-            return !any ? -1 : payload ? 0 : 1;
+            return unpackStream(raw, to);
         }
+    }
+
+    private static int unpackStream(InputStream raw, File to) throws IOException {
+        ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
+        boolean any = false, payload = false;
+        byte[] buf = new byte[1 << 16];
+        for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+            any = true;
+            if (!e.getName().startsWith("Payload/")) continue;
+            payload = true;
+            File f = new File(to, e.getName());
+            if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
+            if (e.isDirectory()) {
+                f.mkdirs();
+                continue;
+            }
+            f.getParentFile().mkdirs();
+            try (OutputStream out = new FileOutputStream(f)) {
+                for (int n; (n = zip.read(buf)) > 0; ) out.write(buf, 0, n);
+            }
+        }
+        return !any ? -1 : payload ? 0 : 1;
     }
 
     private static long size(Context c, Uri u) {

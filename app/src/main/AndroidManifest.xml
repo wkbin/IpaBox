@@ -60,6 +60,10 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <service
+            android:name=".DevBridgeService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <activity
             android:name=".InstallActivity"
             android:exported="true"

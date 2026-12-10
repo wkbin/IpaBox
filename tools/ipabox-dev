@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""IpaBox developer bridge CLI for macOS/Linux/Windows.
+
+Builds (via xcodebuild on macOS) or packages decrypted .app/.ipa bundles,
+pushes them over USB (`adb forward`) or Wi-Fi to the Android device running IpaBox,
+and streams live guest container logs or crash reports.
+"""
+
+from __future__ import annotations
+
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+import zipfile
+
+
+DEFAULT_PORT = 8765
+
+
+def human_bytes(n: int) -> str:
+    if n >= 1_000_000_000:
+        return f"{n / 1e9:.1f} GB"
+    if n >= 1_000_000:
+        return f"{n / 1e6:.1f} MB"
+    if n >= 1_000:
+        return f"{n / 1e3:.1f} KB"
+    return f"{n} B"
+
+
+def ensure_adb_forward(host: str, port: int, no_adb_forward: bool, serial: str | None) -> None:
+    if no_adb_forward or host not in ("127.0.0.1", "localhost"):
+        return
+    adb = shutil.which("adb")
+    if not adb:
+        return
+    cmd = [adb]
+    if serial:
+        cmd.extend(["-s", serial])
+    cmd.extend(["forward", f"tcp:{port}", f"tcp:{port}"])
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        err = proc.stderr.strip() or proc.stdout.strip()
+        if err:
+            print(f"[ipabox-dev] adb forward skipped: {err}", file=sys.stderr)
+
+
+def build_headers(token: str, extra: dict[str, str] | None = None) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def request_json(
+    host: str,
+    port: int,
+    token: str,
+    method: str,
+    path: str,
+    body_bytes: bytes | None = None,
+    timeout: float = 30.0,
+) -> dict:
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        headers = build_headers(token)
+        if body_bytes is not None:
+            headers["Content-Length"] = str(len(body_bytes))
+        conn.request(method, path, body=body_bytes, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"ok": False, "error": raw}
+        if resp.status >= 400 or not data.get("ok", True):
+            msg = data.get("error") or f"HTTP {resp.status} {resp.reason}"
+            raise RuntimeError(f"{method} {path} failed ({resp.status}): {msg}")
+        return data
+    finally:
+        conn.close()
+
+
+def stream_upload_ipa(
+    host: str,
+    port: int,
+    token: str,
+    ipa_path: Path,
+    launch: bool,
+    display_filename: str | None = None,
+) -> dict:
+    total = ipa_path.stat().st_size
+    if total <= 0:
+        raise RuntimeError(f"Empty IPA file: {ipa_path}")
+    fname = display_filename or ipa_path.name
+    q = "?launch=1" if launch else ""
+    path = f"/v1/install{q}"
+
+    conn = http.client.HTTPConnection(host, port, timeout=300.0)
+    try:
+        conn.putrequest("POST", path)
+        if token:
+            conn.putheader("Authorization", f"Bearer {token}")
+        conn.putheader("Content-Length", str(total))
+        conn.putheader("Content-Type", "application/octet-stream")
+        conn.putheader("X-Filename", fname)
+        conn.endheaders()
+
+        sent = 0
+        last_pct = -1
+        with ipa_path.open("rb") as f:
+            while True:
+                chunk = f.read(65536)
+                if not chunk:
+                    break
+                conn.send(chunk)
+                sent += len(chunk)
+                pct = int(sent * 100 / total)
+                if pct != last_pct and (pct % 10 == 0 or sent == total):
+                    last_pct = pct
+                    print(
+                        f"\rUploading {fname}: {human_bytes(sent)} / {human_bytes(total)} ({pct}%)",
+                        end="",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+        print("", file=sys.stderr)
+
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            data = {"ok": False, "error": raw}
+        if resp.status >= 400 or not data.get("ok", False):
+            msg = data.get("error") or f"HTTP {resp.status} {resp.reason}"
+            raise RuntimeError(f"Install failed ({resp.status}): {msg}")
+        return data
+    finally:
+        conn.close()
+
+
+def pack_app_dir_to_ipa(app_dir: Path, out_ipa: Path) -> Path:
+    if not app_dir.is_dir() or app_dir.suffix != ".app":
+        raise RuntimeError(f"Expected a .app bundle directory: {app_dir}")
+    app_name = app_dir.name
+    with zipfile.ZipFile(out_ipa, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("Payload/", b"")
+        for root, dirs, files in os.walk(app_dir, followlinks=False):
+            root_path = Path(root)
+            rel_root = root_path.relative_to(app_dir)
+            arc_dir = Path("Payload") / app_name / rel_root
+            for d in dirs:
+                dp = root_path / d
+                if dp.is_symlink():
+                    link_target = os.readlink(dp)
+                    zi = zipfile.ZipInfo((arc_dir / d).as_posix())
+                    zi.create_system = 3
+                    zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    zf.writestr(zi, link_target)
+            for fn in files:
+                fp = root_path / fn
+                arc_name = (arc_dir / fn).as_posix()
+                if fp.is_symlink():
+                    link_target = os.readlink(fp)
+                    zi = zipfile.ZipInfo(arc_name)
+                    zi.create_system = 3
+                    zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    zf.writestr(zi, link_target)
+                else:
+                    zf.write(fp, arc_name)
+    return out_ipa
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    data = request_json(args.host, args.port, args.token, "GET", "/v1/status")
+    state = "running" if data.get("containerRunning") else "stopped"
+    if data.get("setupNeeded"):
+        state = "setup-needed"
+    print(f"IpaBox v{data.get('version', '?')} | container={state} | bind={data.get('bind')}")
+    print(f"GPU={data.get('gpuEnabled')} | DirectLaunchDaemon={data.get('hasDirectLaunchDaemon')}")
+    apps = data.get("apps") or []
+    if not apps:
+        print("(no IPA apps installed)")
+        return 0
+    print(f"\n{'Name':<24} {'Bundle ID':<36} {'Version':<12} {'Data'}")
+    print("-" * 86)
+    for app in apps:
+        name = str(app.get("name", ""))[:23]
+        bid = str(app.get("bundleId", ""))[:35]
+        ver = str(app.get("version", ""))[:11]
+        dbytes = human_bytes(int(app.get("dataBytes", 0)))
+        print(f"{name:<24} {bid:<36} {ver:<12} {dbytes}")
+    return 0
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    target = Path(args.path).expanduser().resolve()
+    if not target.exists():
+        raise RuntimeError(f"Path not found: {target}")
+    if target.is_dir():
+        if target.suffix != ".app":
+            raise RuntimeError(f"Directory must be a .app bundle: {target}")
+        with tempfile.TemporaryDirectory(prefix="ipabox-pack-") as td:
+            ipa_path = pack_app_dir_to_ipa(target, Path(td) / f"{target.stem}.ipa")
+            res = stream_upload_ipa(args.host, args.port, args.token, ipa_path, args.launch, ipa_path.name)
+    else:
+        res = stream_upload_ipa(args.host, args.port, args.token, target, args.launch, target.name)
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_build_run(args: argparse.Namespace) -> int:
+    if sys.platform != "darwin":
+        raise RuntimeError("build-run requires macOS with Xcode command-line tools (`xcodebuild`).")
+    if not args.project and not args.workspace:
+        raise RuntimeError("Specify --project <.xcodeproj> or --workspace <.xcworkspace>.")
+
+    with tempfile.TemporaryDirectory(prefix="ipabox-xcode-") as td:
+        derived = Path(td) / "DerivedData"
+        xcmd = ["xcodebuild"]
+        if args.workspace:
+            xcmd.extend(["-workspace", args.workspace])
+        else:
+            xcmd.extend(["-project", args.project])
+        xcmd.extend([
+            "-scheme", args.scheme,
+            "-configuration", args.configuration,
+            "-sdk", "iphoneos",
+            "-arch", "arm64",
+            "-derivedDataPath", str(derived),
+            "CODE_SIGNING_ALLOWED=NO",
+            "CODE_SIGNING_REQUIRED=NO",
+            "AD_HOC_CODE_SIGNING_ALLOWED=YES",
+            "build",
+        ])
+        print("[ipabox-dev] Running:", " ".join(xcmd), file=sys.stderr)
+        proc = subprocess.run(xcmd)
+        if proc.returncode != 0:
+            return proc.returncode
+
+        products_dir = derived / "Build" / "Products" / f"{args.configuration}-iphoneos"
+        apps = sorted(products_dir.glob("*.app")) if products_dir.is_dir() else []
+        if not apps:
+            raise RuntimeError(f"No .app bundle produced under {products_dir}")
+        app_bundle = apps[0]
+        ipa_path = Path(td) / f"{app_bundle.stem}.ipa"
+        pack_app_dir_to_ipa(app_bundle, ipa_path)
+        res = stream_upload_ipa(args.host, args.port, args.token, ipa_path, not args.no_launch, ipa_path.name)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    q = urllib.parse.urlencode({
+        "source": args.source,
+        "tail": str(args.tail),
+        "follow": "1" if args.follow else "0",
+    })
+    conn = http.client.HTTPConnection(args.host, args.port, timeout=None if args.follow else 30.0)
+    try:
+        conn.request("GET", f"/v1/logs?{q}", headers=build_headers(args.token))
+        resp = conn.getresponse()
+        if resp.status >= 400:
+            err = resp.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"GET /v1/logs failed ({resp.status}): {err}")
+        while True:
+            chunk = resp.read(4096)
+            if not chunk:
+                break
+            sys.stdout.write(chunk.decode("utf-8", errors="replace"))
+            sys.stdout.flush()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        conn.close()
+    return 0
+
+
+def cmd_crashes(args: argparse.Namespace) -> int:
+    data = request_json(args.host, args.port, args.token, "GET", "/v1/crashes")
+    crashes = data.get("crashes") or []
+    if not crashes:
+        print("(no guest crash reports)")
+        return 0
+    for c in crashes:
+        print(f"{c.get('name', '?'):<48} {human_bytes(int(c.get('size', 0)))}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="ipabox-dev", description="IpaBox Mac/PC developer debugging CLI")
+    p.add_argument("--host", default=os.environ.get("IPABOX_HOST", "127.0.0.1"))
+    p.add_argument("--port", type=int, default=int(os.environ.get("IPABOX_PORT", str(DEFAULT_PORT))))
+    p.add_argument("--token", default=os.environ.get("IPABOX_TOKEN", ""))
+    p.add_argument("--no-adb-forward", action="store_true", help="Skip automatic `adb forward tcp:PORT tcp:PORT`")
+    p.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL"), help="Target ADB device serial")
+
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status", help="Show container status and installed IPA apps")
+    sub.add_parser("start", help="Start background container runtime")
+    sub.add_parser("stop", help="Stop background container runtime")
+
+    p_inst = sub.add_parser("install", help="Upload and install a .ipa file or .app directory")
+    p_inst.add_argument("path", help="Path to .ipa file or .app directory")
+    p_inst.add_argument("--launch", action="store_true", help="Launch app right after installation")
+
+    p_br = sub.add_parser("build-run", help="Build with xcodebuild on macOS and push to device")
+    p_br.add_argument("--project", help="Path to .xcodeproj")
+    p_br.add_argument("--workspace", help="Path to .xcworkspace")
+    p_br.add_argument("--scheme", required=True, help="Xcode scheme name")
+    p_br.add_argument("--configuration", default="Debug", help="Build configuration (default: Debug)")
+    p_br.add_argument("--no-launch", action="store_true", help="Install without launching")
+
+    for name, help_txt in (
+        ("launch", "Launch an installed app by bundle ID"),
+        ("clear", "Clear sandbox data for an installed app"),
+        ("uninstall", "Uninstall an app and its sandbox data"),
+    ):
+        sp = sub.add_parser(name, help=help_txt)
+        sp.add_argument("bundle_id", help="iOS bundle identifier (e.g. com.example.app)")
+
+    p_logs = sub.add_parser("logs", help="Read or tail container/GPU/crash logs")
+    p_logs.add_argument("--source", choices=["ikernel", "gpu", "crash"], default="ikernel")
+    p_logs.add_argument("--tail", type=int, default=65536)
+    p_logs.add_argument("-f", "--follow", action="store_true", help="Continuously follow log output")
+
+    sub.add_parser("crashes", help="List recent iOS guest crash reports")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    ensure_adb_forward(args.host, args.port, args.no_adb_forward, args.serial)
+
+    if args.cmd == "status":
+        return cmd_status(args)
+    if args.cmd == "start":
+        print(json.dumps(request_json(args.host, args.port, args.token, "POST", "/v1/container/start"), indent=2))
+        return 0
+    if args.cmd == "stop":
+        print(json.dumps(request_json(args.host, args.port, args.token, "POST", "/v1/container/stop"), indent=2))
+        return 0
+    if args.cmd == "install":
+        return cmd_install(args)
+    if args.cmd == "build-run":
+        return cmd_build_run(args)
+    if args.cmd == "launch":
+        q = urllib.parse.urlencode({"bundleId": args.bundle_id})
+        print(json.dumps(request_json(args.host, args.port, args.token, "POST", f"/v1/apps/launch?{q}"), indent=2))
+        return 0
+    if args.cmd == "clear":
+        q = urllib.parse.urlencode({"bundleId": args.bundle_id})
+        print(json.dumps(request_json(args.host, args.port, args.token, "POST", f"/v1/apps/clear?{q}"), indent=2))
+        return 0
+    if args.cmd == "uninstall":
+        q = urllib.parse.urlencode({"bundleId": args.bundle_id})
+        print(json.dumps(request_json(args.host, args.port, args.token, "POST", f"/v1/apps/uninstall?{q}"), indent=2))
+        return 0
+    if args.cmd == "logs":
+        return cmd_logs(args)
+    if args.cmd == "crashes":
+        return cmd_crashes(args)
+    parser.error(f"Unknown command: {args.cmd}")
+    return 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

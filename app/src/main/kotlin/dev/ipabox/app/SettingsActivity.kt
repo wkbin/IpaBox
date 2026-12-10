@@ -2,6 +2,9 @@
 
 package dev.ipabox.app
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,8 +15,10 @@ import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,16 +39,19 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,9 +67,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.ipabox.app.ui.theme.IpaBoxTheme
 import dev.ipabox.app.ui.theme.IpaBoxThemeTokens
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -225,9 +237,41 @@ private fun SettingsScreen(
                     }
                     var collectingLogs by remember { mutableStateOf(false) }
                     var logError by remember { mutableStateOf<String?>(null) }
+                    var devBridgeEnabled by remember {
+                        mutableStateOf(ContainerSettings.isDevBridgeEnabled(context) || DevBridgeService.isRunning())
+                    }
+                    var devLanAllowed by remember {
+                        mutableStateOf(ContainerSettings.isDevBridgeLanAllowed(context))
+                    }
+                    var devToken by remember { mutableStateOf(ContainerSettings.getDevBridgeToken(context)) }
+                    var devEndpoint by remember { mutableStateOf(DevBridgeService.bindSummary(context)) }
+                    var devRunning by remember { mutableStateOf(DevBridgeService.isRunning()) }
+                    val lifecycleOwner = LocalLifecycleOwner.current
+
+                    val notifLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.RequestPermission(),
+                    ) { }
+
+                    DisposableEffect(lifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                devBridgeEnabled = ContainerSettings.isDevBridgeEnabled(context) || DevBridgeService.isRunning()
+                                devRunning = DevBridgeService.isRunning()
+                                devEndpoint = DevBridgeService.bindSummary(context)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
 
                     LaunchedEffect(Unit) {
                         running = withContext(Dispatchers.IO) { Kernel.isRunning() }
+                        if (ContainerSettings.isDevBridgeEnabled(context) && !DevBridgeService.isRunning()) {
+                            DevBridgeService.start(context)
+                            delay(250)
+                        }
+                        devRunning = DevBridgeService.isRunning()
+                        devEndpoint = DevBridgeService.bindSummary(context)
                     }
 
                     SettingsSectionLabel(stringResource(R.string.settings_runtime_group))
@@ -329,6 +373,107 @@ private fun SettingsScreen(
                                 ContainerSettings.setDisableBackdropCompute(context, it)
                             },
                         )
+                    }
+
+                    SettingsSectionLabel(stringResource(R.string.settings_dev_group))
+                    SettingsGroupCard {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_dev_bridge),
+                            detail = stringResource(R.string.settings_dev_bridge_detail),
+                            checked = devBridgeEnabled,
+                            onCheckedChange = { on ->
+                                devBridgeEnabled = on
+                                ContainerSettings.setDevBridgeEnabled(context, on)
+                                if (on) {
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    DevBridgeService.start(context)
+                                    scope.launch {
+                                        delay(250)
+                                        devRunning = DevBridgeService.isRunning()
+                                        devEndpoint = DevBridgeService.bindSummary(context)
+                                    }
+                                } else {
+                                    DevBridgeService.stop(context)
+                                    devRunning = false
+                                    devEndpoint = DevBridgeService.bindSummary(context)
+                                }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_dev_lan),
+                            detail = stringResource(R.string.settings_dev_lan_detail),
+                            checked = devLanAllowed,
+                            onCheckedChange = { allowed ->
+                                devLanAllowed = allowed
+                                ContainerSettings.setDevBridgeLanAllowed(context, allowed)
+                                DevBridgeService.restartIfRunning(context)
+                                scope.launch {
+                                    delay(250)
+                                    devRunning = DevBridgeService.isRunning()
+                                    devEndpoint = DevBridgeService.bindSummary(context)
+                                }
+                            },
+                        )
+                    }
+
+                    if (devBridgeEnabled || devRunning) {
+                        val hostOnly = devEndpoint.substringBefore(':')
+                        val cmdSnippet = if (devLanAllowed) {
+                            "python3 tools/ipabox-dev --host $hostOnly --token $devToken status"
+                        } else {
+                            "adb forward tcp:${ContainerSettings.DEV_BRIDGE_PORT} tcp:${ContainerSettings.DEV_BRIDGE_PORT}\npython3 tools/ipabox-dev status"
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(16.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_dev_endpoint,
+                                        if (devRunning) devEndpoint else stringResource(R.string.gpu_checking),
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = IpaBoxThemeTokens.status.ok,
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_dev_token_label, devToken),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                SelectionContainer {
+                                    Text(
+                                        text = cmdSnippet,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(onClick = {
+                                        context.getSystemService(ClipboardManager::class.java)
+                                            ?.setPrimaryClip(ClipData.newPlainText("ipabox-dev", cmdSnippet))
+                                        Toast.makeText(context, R.string.phantom_copied, Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Text(stringResource(R.string.settings_dev_copy))
+                                    }
+                                    OutlinedButton(onClick = {
+                                        devToken = ContainerSettings.regenerateDevBridgeToken(context)
+                                        DevBridgeService.restartIfRunning(context)
+                                        Toast.makeText(context, R.string.settings_dev_token_regenerated, Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Text(stringResource(R.string.settings_dev_regen_token))
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
