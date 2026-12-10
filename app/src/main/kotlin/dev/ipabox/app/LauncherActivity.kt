@@ -3,6 +3,7 @@
 package dev.ipabox.app
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -49,6 +51,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -57,6 +60,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,6 +105,7 @@ import java.util.Locale
  */
 class LauncherActivity : ComponentActivity() {
     private val refreshSignal = mutableIntStateOf(0)
+    private val pendingOtaUrl = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,6 +126,8 @@ class LauncherActivity : ComponentActivity() {
                     activity = this,
                     refreshTick = refreshSignal.intValue,
                     version = versionName(),
+                    incomingOtaUrl = pendingOtaUrl.value,
+                    onConsumeIncomingOta = { pendingOtaUrl.value = null },
                     onTriggerRefresh = { refreshSignal.intValue++ },
                 )
             }
@@ -138,6 +145,15 @@ class LauncherActivity : ComponentActivity() {
         if (IpaInstaller.ACTION == action) {
             setIntent(Intent())
             handleIpaInstall(incoming)
+        } else if (OtaInstaller.ACTION_OTA == action) {
+            val raw = incoming.dataString ?: incoming.getStringExtra(Intent.EXTRA_TEXT)
+            setIntent(Intent())
+            if (Setup.needed(this)) {
+                Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show()
+                startActivity(Intent(this, SetupActivity::class.java))
+                return
+            }
+            pendingOtaUrl.value = raw ?: ""
         } else if (HomeShortcuts.ACTION_LAUNCH_APP == action) {
             val bundleId = incoming.getStringExtra(ContainerActivity.EXTRA_BUNDLE_ID)
             val appName = incoming.getStringExtra(ContainerActivity.EXTRA_APP_NAME)
@@ -170,6 +186,22 @@ class LauncherActivity : ComponentActivity() {
                 runOnUiThread { refreshSignal.intValue++ }
             }
         }
+    }
+
+    internal fun scheduleDelayedRefresh() {
+        val appCtx = applicationContext
+        Thread({
+            for (delayMs in longArrayOf(2000L, 3000L, 5000L)) {
+                try {
+                    Thread.sleep(delayMs)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (isDestroyed) break
+                runOnUiThread { refreshSignal.intValue++ }
+            }
+            if (!Kernel.isRunning()) Kernel.boot(appCtx)
+        }, "ota-refresh").start()
     }
 
     private fun versionName(): String {
@@ -271,6 +303,8 @@ private fun LauncherScreen(
     activity: LauncherActivity,
     refreshTick: Int,
     version: String,
+    incomingOtaUrl: String?,
+    onConsumeIncomingOta: () -> Unit,
     onTriggerRefresh: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -283,6 +317,16 @@ private fun LauncherScreen(
     var setupProgress by remember { mutableStateOf<SetupDownloadProgress?>(null) }
     var selectedAppMenu by remember { mutableStateOf<AppRegistry.AppInfo?>(null) }
     var pendingConfirm by remember { mutableStateOf<Pair<AppRegistry.AppInfo, AppConfirmAction>?>(null) }
+    var showOtaDialog by remember { mutableStateOf(false) }
+    var otaInitialUrl by remember { mutableStateOf("") }
+
+    LaunchedEffect(incomingOtaUrl) {
+        if (incomingOtaUrl != null) {
+            otaInitialUrl = incomingOtaUrl
+            showOtaDialog = true
+            onConsumeIncomingOta()
+        }
+    }
 
     LaunchedEffect(state.loaded, state.setupNeeded, resumeCount) {
         if (!state.loaded || !state.setupNeeded) {
@@ -397,6 +441,10 @@ private fun LauncherScreen(
                 ContainerStatusCard(
                     state = state,
                     onImportIpa = { pickIpaLauncher.launch(arrayOf("*/*")) },
+                    onInstallUrl = {
+                        otaInitialUrl = ""
+                        showOtaDialog = true
+                    },
                     onStartContainer = {
                         Toast.makeText(context, R.string.container_starting, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
@@ -603,12 +651,211 @@ private fun LauncherScreen(
             },
         )
     }
+
+    if (showOtaDialog) {
+        OtaInstallDialog(
+            initialUrl = otaInitialUrl,
+            onDismiss = { showOtaDialog = false },
+            onInstalled = {
+                showOtaDialog = false
+                Toast.makeText(context, R.string.ipa_installed_bg, Toast.LENGTH_LONG).show()
+                onTriggerRefresh()
+                activity.scheduleDelayedRefresh()
+            },
+        )
+    }
+}
+
+@Composable
+private fun OtaInstallDialog(
+    initialUrl: String,
+    onDismiss: () -> Unit,
+    onInstalled: () -> Unit,
+) {
+    val context = LocalContext.current
+    val appContext = context.applicationContext
+    val scope = rememberCoroutineScope()
+
+    var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var manualTlsToggle by remember { mutableStateOf(false) }
+    var allowSelfSigned by remember(initialUrl) {
+        val extracted = OtaInstaller.extractDownloadUrl(initialUrl)
+        mutableStateOf(OtaInstaller.isPrivateLanUrl(extracted))
+    }
+    var running by remember { mutableStateOf(false) }
+    var indeterminate by remember { mutableStateOf(true) }
+    var fraction by remember { mutableStateOf(0f) }
+    var phaseText by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var tlsUntrusted by remember { mutableStateOf(false) }
+
+    fun startOta(trustSelfSigned: Boolean) {
+        if (running) return
+        running = true
+        indeterminate = true
+        fraction = 0f
+        phaseText = context.getString(R.string.ota_fetching_manifest)
+        errorText = null
+        tlsUntrusted = false
+
+        scope.launch(Dispatchers.IO) {
+            val res = OtaInstaller.downloadAndInstall(appContext, urlText, trustSelfSigned) { phase, done, total ->
+                val text = when (phase) {
+                    "manifest" -> context.getString(R.string.ota_fetching_manifest)
+                    "installing" -> context.getString(R.string.ota_installing)
+                    else -> if (total > 0) {
+                        val pct = (done * 100f / total).toInt().coerceIn(0, 100)
+                        context.getString(R.string.ota_downloading, Setup.bytes(done), Setup.bytes(total), pct)
+                    } else {
+                        Setup.bytes(done)
+                    }
+                }
+                val isIndet = phase != "downloading" || total <= 0L
+                val frac = if (total > 0L) (done.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+                scope.launch(Dispatchers.Main) {
+                    indeterminate = isIndet
+                    fraction = frac
+                    phaseText = text
+                }
+            }
+            withContext(Dispatchers.Main) {
+                running = false
+                if (res.ok) {
+                    onInstalled()
+                } else {
+                    tlsUntrusted = res.tlsUntrusted
+                    errorText = if (res.tlsUntrusted) {
+                        context.getString(R.string.ota_tls_untrusted_hint)
+                    } else {
+                        context.getString(R.string.ota_failed, res.error ?: "unknown")
+                    }
+                }
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!running) onDismiss() },
+        title = { Text(stringResource(R.string.ota_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = { next ->
+                        urlText = next
+                        errorText = null
+                        tlsUntrusted = false
+                        if (!manualTlsToggle) {
+                            allowSelfSigned = OtaInstaller.isPrivateLanUrl(OtaInstaller.extractDownloadUrl(next))
+                        }
+                    },
+                    enabled = !running,
+                    placeholder = { Text(stringResource(R.string.ota_url_placeholder)) },
+                    singleLine = false,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TextButton(
+                        enabled = !running,
+                        onClick = {
+                            val clip = context.getSystemService(ClipboardManager::class.java)
+                                ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                            if (!clip.isNullOrBlank()) {
+                                urlText = clip.trim()
+                                errorText = null
+                                tlsUntrusted = false
+                                if (!manualTlsToggle) {
+                                    allowSelfSigned = OtaInstaller.isPrivateLanUrl(OtaInstaller.extractDownloadUrl(urlText))
+                                }
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.ota_paste))
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Checkbox(
+                        checked = allowSelfSigned,
+                        enabled = !running,
+                        onCheckedChange = { checked ->
+                            manualTlsToggle = true
+                            allowSelfSigned = checked
+                        },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.ota_trust_self_signed),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                if (running) {
+                    if (indeterminate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                    }
+                    Text(
+                        text = phaseText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                errorText?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IpaBoxThemeTokens.status.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !running && OtaInstaller.extractDownloadUrl(urlText) != null,
+                onClick = {
+                    val trustNow = if (tlsUntrusted) true else allowSelfSigned
+                    if (tlsUntrusted) {
+                        allowSelfSigned = true
+                        manualTlsToggle = true
+                    }
+                    startOta(trustNow)
+                },
+            ) {
+                Text(
+                    stringResource(
+                        if (tlsUntrusted) R.string.ota_trust_and_retry else R.string.ota_start_install,
+                    ),
+                )
+            }
+        },
+        dismissButton = {
+            if (!running) {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        },
+    )
 }
 
 @Composable
 private fun ContainerStatusCard(
     state: LauncherSnapshot,
     onImportIpa: () -> Unit,
+    onInstallUrl: () -> Unit,
     onStartContainer: () -> Unit,
     onStopContainer: () -> Unit,
 ) {
@@ -714,6 +961,24 @@ private fun ContainerStatusCard(
                             )
                         }
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onInstallUrl,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Link,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.btn_install_url),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
         }

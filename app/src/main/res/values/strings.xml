@@ -208,6 +208,8 @@
     <string name="settings_dev_console_url">Web Console: %1$s (open in browser for drag-and-drop IPA install, no repo needed)</string>
     <string name="settings_dev_token_label">Pairing token: %1$s</string>
     <string name="settings_dev_copy">Copy command</string>
+    <string name="settings_dev_copy_token">Copy token</string>
+    <string name="settings_dev_token_copied">Pairing token copied.</string>
     <string name="settings_dev_regen_token">Regenerate token</string>
     <string name="settings_dev_token_regenerated">Developer token regenerated.</string>
     <string name="settings_dev_start_failed">Failed to start Debug Bridge: %1$s</string>
@@ -234,4 +236,18 @@
     <string name="settings_floating_bar_detail">Show a draggable right-edge handle inside iOS apps with live FPS and quick exit</string>
     <string name="overlay_home">Home</string>
     <string name="overlay_stop">Stop</string>
+
+    <!-- OTA / itms-services URL installer. -->
+    <string name="btn_install_url">Install from URL / OTA</string>
+    <string name="ota_dialog_title">Install via Link / itms-services</string>
+    <string name="ota_url_placeholder">itms-services://?action=download-manifest&amp;url=https://...</string>
+    <string name="ota_paste">Paste URL</string>
+    <string name="ota_trust_self_signed">Trust LAN / self-signed HTTPS cert (no system CA install needed)</string>
+    <string name="ota_fetching_manifest">Fetching manifest…</string>
+    <string name="ota_downloading">Downloading %1$s / %2$s (%3$d%%)</string>
+    <string name="ota_installing">Unpacking IPA into container…</string>
+    <string name="ota_start_install">Download &amp; Install</string>
+    <string name="ota_trust_and_retry">Trust &amp; Retry</string>
+    <string name="ota_tls_untrusted_hint">HTTPS certificate is untrusted (common for internal self-signed servers). Check trust above and tap Trust &amp; Retry — no Android CA installation is needed.</string>
+    <string name="ota_failed">Install failed: %1$s</string>
 </resources>

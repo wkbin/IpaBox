@@ -43,8 +43,10 @@ jobs:
           javac --release 8 -d build/ci/classes \
             app/src/main/java/dev/ipabox/app/BinaryPlist.java \
             app/src/main/java/dev/ipabox/app/ApplePng.java \
+            app/src/main/java/dev/ipabox/app/OtaManifest.java \
             tests/TestBinaryPlist.java \
-            tests/TestApplePng.java
+            tests/TestApplePng.java \
+            tests/TestOtaInstaller.java
           python3 - <<'PY'
           import plistlib, pathlib
           data = {
@@ -60,6 +62,7 @@ jobs:
           PY
           java -cp build/ci/classes TestBinaryPlist build/ci/fixtures/test_bin.plist build/ci/fixtures/test_xml.plist
           java -cp build/ci/classes TestApplePng
+          java -cp build/ci/classes TestOtaInstaller
       - name: Run CLI unit tests (ipabox-dev)
         run: python3 tests/test_dev_bridge_cli.py
       - uses: actions/upload-artifact@v4

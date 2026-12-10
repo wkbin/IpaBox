@@ -98,6 +98,12 @@
                 <data android:mimeType="application/x-itunes-ipa" />
                 <data android:mimeType="application/vnd.iphone" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="itms-services" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

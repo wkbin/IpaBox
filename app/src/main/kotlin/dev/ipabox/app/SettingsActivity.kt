@@ -534,11 +534,25 @@ private fun SettingsScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Text(
-                                    text = stringResource(R.string.settings_dev_token_label, devToken),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_dev_token_label, devToken),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    FilledTonalButton(onClick = {
+                                        context.getSystemService(ClipboardManager::class.java)
+                                            ?.setPrimaryClip(ClipData.newPlainText("ipabox-token", devToken))
+                                        Toast.makeText(context, R.string.settings_dev_token_copied, Toast.LENGTH_SHORT).show()
+                                    }) {
+                                        Text(stringResource(R.string.settings_dev_copy_token))
+                                    }
+                                }
                                 SelectionContainer {
                                     Text(
                                         text = cmdSnippet,

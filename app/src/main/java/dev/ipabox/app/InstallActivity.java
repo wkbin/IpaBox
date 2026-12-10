@@ -24,6 +24,17 @@ public final class InstallActivity extends Activity {
             Toast.makeText(this, R.string.ipa_no_ios, Toast.LENGTH_LONG).show();
             return;
         }
+        Intent incoming = getIntent();
+        if (incoming != null && Intent.ACTION_VIEW.equals(incoming.getAction()) && incoming.getData() != null
+                && "itms-services".equalsIgnoreCase(incoming.getData().getScheme())) {
+            Intent ota = new Intent(this, LauncherActivity.class)
+                    .setAction(OtaInstaller.ACTION_OTA)
+                    .setData(incoming.getData())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(ota);
+            return;
+        }
         ClipData clip = null;
         for (Uri u : files(getIntent())) {
             String name = IpaInstaller.displayName(this, u);

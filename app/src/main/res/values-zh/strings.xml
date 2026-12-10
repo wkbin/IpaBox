@@ -208,6 +208,8 @@
     <string name="settings_dev_console_url">网页控制台：%1$s（浏览器打开即可拖入 IPA 安装和看日志，无需源码）</string>
     <string name="settings_dev_token_label">配对令牌：%1$s</string>
     <string name="settings_dev_copy">复制命令</string>
+    <string name="settings_dev_copy_token">复制令牌</string>
+    <string name="settings_dev_token_copied">已复制配对令牌。</string>
     <string name="settings_dev_regen_token">重置令牌</string>
     <string name="settings_dev_token_regenerated">已重新生成配对令牌。</string>
     <string name="settings_dev_start_failed">调试桥启动失败：%1$s</string>
@@ -234,4 +236,18 @@
     <string name="settings_floating_bar_detail">在运行 iOS 应用时右侧显示可拖动拉手，支持实时 FPS 与快速退出/停机</string>
     <string name="overlay_home">主页</string>
     <string name="overlay_stop">停止</string>
+
+    <!-- OTA / itms-services 链接与扫码安装。 -->
+    <string name="btn_install_url">链接 / 扫码安装</string>
+    <string name="ota_dialog_title">通过链接 / itms-services 安装</string>
+    <string name="ota_url_placeholder">itms-services://?action=download-manifest&amp;url=https://...</string>
+    <string name="ota_paste">粘贴链接</string>
+    <string name="ota_trust_self_signed">信任内网自签名 HTTPS 证书（无需给手机装 CA 证书）</string>
+    <string name="ota_fetching_manifest">正在读取 manifest…</string>
+    <string name="ota_downloading">正在下载 IPA：%1$s / %2$s（%3$d%%）</string>
+    <string name="ota_installing">正在解包投递到容器…</string>
+    <string name="ota_start_install">下载并安装</string>
+    <string name="ota_trust_and_retry">信任并重试</string>
+    <string name="ota_tls_untrusted_hint">该 HTTPS 服务证书未被系统信任（内网分发服务器常见）。勾选上方信任选项或点击“信任并重试”即可直接安装，无需安装系统 CA 证书。</string>
+    <string name="ota_failed">安装失败：%1$s</string>
 </resources>
