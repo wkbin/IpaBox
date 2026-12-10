@@ -48,6 +48,7 @@ final class ContainerBridge {
     }
 
     static boolean requestLaunch(Context c, String bundleId) {
+        clearPendingLaunchCommands(c);
         boolean queued = sendCommand(c, "launch " + bundleId + "\n");
         if (queued) Log.i(TAG, "queued launch " + bundleId);
         return queued;
@@ -57,13 +58,37 @@ final class ContainerBridge {
         return sendCommand(c, "uninstall " + bundleId + "\n");
     }
 
+    static void clearPendingLaunchCommands(Context c) {
+        File dir = new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl");
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String name = f.getName();
+            if (name.endsWith(".cmd") || name.endsWith(".part")) {
+                f.delete();
+            }
+        }
+    }
+
     static void clearLastLaunchResult(Context c) {
         File f = new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.last-launch");
         if (f.exists()) f.delete();
     }
 
     static String readLastLaunchResult(Context c) {
-        File f = new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.last-launch");
+        return readSmallFile(new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.last-launch"));
+    }
+
+    static void clearForegroundState(Context c) {
+        File f = new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.foreground");
+        if (f.exists()) f.delete();
+    }
+
+    static String readForegroundState(Context c) {
+        return readSmallFile(new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.foreground"));
+    }
+
+    private static String readSmallFile(File f) {
         if (!f.isFile() || f.length() == 0 || f.length() > 4096) return null;
         try (FileInputStream in = new FileInputStream(f)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();

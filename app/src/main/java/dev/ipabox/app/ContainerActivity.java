@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -51,6 +52,8 @@ public final class ContainerActivity extends Activity {
     private TextView launchTitleView;
     private String activeLaunchBundleId;
     private String activeLaunchAppName;
+    private String sessionBundleId;
+    private String sessionAppName;
     private long launchOverlayShownAtMs;
     private long launchDispatchedAtMs;
     private View edgeHandle;
@@ -128,6 +131,8 @@ public final class ContainerActivity extends Activity {
         String bundle = intent.getStringExtra(EXTRA_BUNDLE_ID);
         String appName = intent.getStringExtra(EXTRA_APP_NAME);
         if (bundle != null && !bundle.isEmpty()) {
+            sessionBundleId = bundle;
+            sessionAppName = appName;
             showLaunchOverlay(bundle, appName);
             updateRecentsIdentity(bundle, appName);
             pendingBundleId = bundle;
@@ -181,6 +186,7 @@ public final class ContainerActivity extends Activity {
         runOnUiThread(() -> startLaunchPolling(target));
         new Thread(() -> {
             ContainerBridge.clearLastLaunchResult(app);
+            ContainerBridge.clearForegroundState(app);
             ContainerBridge.requestLaunch(app, target);
         }, "launch-app").start();
     }
@@ -285,6 +291,7 @@ public final class ContainerActivity extends Activity {
         kernelReadyForLaunch = false;
         fpsHandler.removeCallbacks(fpsTick);
         fpsHandler.removeCallbacks(pollLaunchResult);
+        fpsHandler.removeCallbacks(pollForegroundState);
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
         hideLaunchOverlayImmediate();
         sound.stop();
@@ -315,9 +322,11 @@ public final class ContainerActivity extends Activity {
             if (result != null && (result.equals(failPrefix) || result.startsWith(failPrefix + " "))) {
                 String reason = result.length() > failPrefix.length() ? result.substring(failPrefix.length()).trim() : "unknown";
                 String label = (activeLaunchAppName != null && !activeLaunchAppName.isEmpty()) ? activeLaunchAppName : target;
-                fadeOutLaunchOverlay();
+                sessionBundleId = null;
+                hideLaunchOverlayImmediate();
                 Toast.makeText(ContainerActivity.this,
                         getString(R.string.direct_launch_failed, label, reason), Toast.LENGTH_LONG).show();
+                finish();
                 return;
             }
             if (launchDispatchedAtMs > 0 && SystemClock.uptimeMillis() - launchDispatchedAtMs >= 4500L) {
@@ -327,6 +336,63 @@ public final class ContainerActivity extends Activity {
             fpsHandler.postDelayed(this, 150L);
         }
     };
+
+    private final Runnable pollForegroundState = new Runnable() {
+        @Override
+        public void run() {
+            String target = sessionBundleId;
+            if (!activityStarted || target == null || !ContainerBridge.hasDirectLaunchDaemon(ContainerActivity.this)) {
+                return;
+            }
+            String state = ContainerBridge.readForegroundState(getApplicationContext());
+            if (state != null) {
+                String activePrefix = "ACTIVE " + target;
+                String exitedPrefix = "EXITED " + target;
+                String crashedPrefix = "CRASHED " + target;
+                if (state.equals(activePrefix) || state.startsWith(activePrefix + " ")) {
+                    if (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) {
+                        fpsHandler.removeCallbacks(fadeOutOverlayTask);
+                        fpsHandler.postDelayed(fadeOutOverlayTask, 200L);
+                    }
+                } else if (state.equals(exitedPrefix) || state.startsWith(exitedPrefix + " ")) {
+                    long elapsedMs = parseElapsedMs(state, exitedPrefix);
+                    String label = (sessionAppName != null && !sessionAppName.isEmpty()) ? sessionAppName : target;
+                    Log.i("IpaBox", target + " exited (" + elapsedMs + "ms), returning to IpaBox");
+                    sessionBundleId = null;
+                    hideLaunchOverlayImmediate();
+                    if (elapsedMs >= 0 && elapsedMs < 2500L) {
+                        Toast.makeText(ContainerActivity.this,
+                                getString(R.string.app_exited_unexpectedly, label), Toast.LENGTH_LONG).show();
+                    }
+                    finish();
+                    return;
+                } else if (state.equals(crashedPrefix) || state.startsWith(crashedPrefix + " ")) {
+                    long elapsedMs = parseElapsedMs(state, crashedPrefix);
+                    String label = (sessionAppName != null && !sessionAppName.isEmpty()) ? sessionAppName : target;
+                    Log.w("IpaBox", target + " crashed on launch (" + elapsedMs + "ms), returning to IpaBox");
+                    sessionBundleId = null;
+                    hideLaunchOverlayImmediate();
+                    Toast.makeText(ContainerActivity.this,
+                            getString(R.string.app_crashed_on_launch, label), Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+            }
+            fpsHandler.postDelayed(this, 400L);
+        }
+    };
+
+    private static long parseElapsedMs(String line, String prefix) {
+        if (line.length() <= prefix.length()) return -1L;
+        String tail = line.substring(prefix.length()).trim();
+        int space = tail.indexOf(' ');
+        if (space >= 0) tail = tail.substring(0, space);
+        try {
+            return Long.parseLong(tail);
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
+    }
 
     private FrameLayout buildLaunchOverlay() {
         FrameLayout overlay = new FrameLayout(this);
@@ -398,6 +464,10 @@ public final class ContainerActivity extends Activity {
     }
 
     private void startLaunchPolling(String bundleId) {
+        if (ContainerBridge.hasDirectLaunchDaemon(this) && sessionBundleId != null) {
+            fpsHandler.removeCallbacks(pollForegroundState);
+            fpsHandler.postDelayed(pollForegroundState, 400L);
+        }
         if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
         if (activeLaunchBundleId != null && !activeLaunchBundleId.equals(bundleId)) return;
         activeLaunchBundleId = bundleId;

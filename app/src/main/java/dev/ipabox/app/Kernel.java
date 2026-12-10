@@ -56,6 +56,9 @@ final class Kernel {
         killAll();
         File home = home(c);
         HomeReady.forget(c);
+        ContainerBridge.clearPendingLaunchCommands(c);
+        ContainerBridge.clearLastLaunchResult(c);
+        ContainerBridge.clearForegroundState(c);
         String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
         List<String> cmd = new ArrayList<>();
         cmd.add(ikernel);

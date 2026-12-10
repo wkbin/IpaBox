@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// IpaBox guest daemon: replaces idroid-installd with Route-3 direct app launch and
-// uninstall control over /private/var/mobile/Media/IpaBoxControl while preserving
-// IPA inbox installation and home-ready detection.
+// IpaBox guest daemon: replaces idroid-installd with Route-3 single-shot direct app launch,
+// foreground exit/crash monitoring, and uninstall control over
+// /private/var/mobile/Media/IpaBoxControl while preserving IPA inbox installation.
 //
 // Written in pure C99 + global blocks against Objective-C / C runtime symbols so it
 // cross-compiles cleanly from Linux/WSL using Clang + ld64.lld as well as macOS Xcode.
@@ -23,7 +23,6 @@
 #define DARWIN_EINTR 4
 #define DARWIN_RTLD_NOW 2
 #define DARWIN_QOS_CLASS_USER_INITIATED 0x19
-#define NS_UTF8_STRING_ENCODING 4u
 #define NS_DATA_READING_MAPPED_IF_SAFE 1u
 #define CF_STRING_ENCODING_UTF8 0x08000100u
 
@@ -112,6 +111,8 @@ extern unsigned char objc_opt_isKindOfClass(void* obj, void* cls);
 
 // CoreFoundation / Foundation declarations.
 extern void* CFStringCreateWithCString(const void* alloc, const char* cStr, uint32_t encoding);
+extern unsigned char CFStringGetCString(const void* theString, char* buffer, long bufferSize,
+                                        uint32_t encoding);
 extern void CFRelease(const void* cf);
 extern int32_t CFUserNotificationDisplayNotice(double timeout, unsigned long flags,
                                              const void* iconURL, const void* soundURL,
@@ -125,6 +126,8 @@ static const char kControlDir[] = "/private/var/mobile/Media/IpaBoxControl";
 static const char kControlWake[] = "/private/var/mobile/Media/IpaBoxControl/.wake";
 static const char kLastLaunchPath[] = "/private/var/mobile/Media/IpaBoxControl/.last-launch";
 static const char kLastLaunchPart[] = "/private/var/mobile/Media/IpaBoxControl/.last-launch.part";
+static const char kForegroundPath[] = "/private/var/mobile/Media/IpaBoxControl/.foreground";
+static const char kForegroundPart[] = "/private/var/mobile/Media/IpaBoxControl/.foreground.part";
 static const char kHomeDir[] = "/private/var/idroid";
 static const char kHomeReady[] = "/private/var/idroid/home-ready";
 static const char kHomeReadyPart[] = "/private/var/idroid/home-ready.part";
@@ -132,6 +135,11 @@ static const char kHomeReadyPart[] = "/private/var/idroid/home-ready.part";
 static volatile int g_home_ready = 0;
 static volatile int g_fbs_done = 0;
 static volatile int g_fbs_ok = 0;
+static char g_fbs_err[160];
+
+static volatile uint32_t g_watch_gen = 0;
+static char g_watch_bundle[256];
+static void* g_fbs_monitor = NULL;
 
 static void log_msg(const char* fmt, ...) {
   char buf[1024];
@@ -159,6 +167,10 @@ static inline void* msg1(void* obj, const char* s, void* a) {
 
 static inline void* msg2(void* obj, const char* s, void* a, void* b) {
   return obj ? ((void* (*)(void*, void*, void*, void*))objc_msgSend)(obj, sel(s), a, b) : NULL;
+}
+
+static inline bool msg_bool0(void* obj, const char* s) {
+  return obj && (((unsigned char (*)(void*, void*))objc_msgSend)(obj, sel(s)) != 0);
 }
 
 static inline bool msg_bool1(void* obj, const char* s, void* a) {
@@ -194,6 +206,17 @@ static const char* ns_fs_path(void* ns) {
 static void* cls_named(const char* name) {
   void* c = NSClassFromString(ns_str(name));
   return c ? c : objc_getClass(name);
+}
+
+static void* load_fbs_framework(void) {
+  static void* handle = NULL;
+  static int tried = 0;
+  if (!tried) {
+    handle = dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",
+                    DARWIN_RTLD_NOW);
+    tried = 1;
+  }
+  return handle;
 }
 
 static int open_wake_fifo(const char* wake_path) {
@@ -455,26 +478,168 @@ static void scan_inbox(void) {
   objc_autoreleasePoolPop(pool);
 }
 
-static void write_last_launch(const char* status, const char* bundle_id, const char* detail) {
+static void write_status_file(const char* part_path, const char* final_path, const char* status,
+                              const char* bundle_id, const char* detail) {
   char line[512];
   int n = snprintf(line, sizeof line, "%s %s %s\n", status, bundle_id, detail ? detail : "");
   if (n <= 0) return;
   if (n > (int)(sizeof line - 1)) n = (int)(sizeof line - 1);
-  int fd = open(kLastLaunchPart, DARWIN_O_WRONLY | DARWIN_O_CREAT | DARWIN_O_TRUNC | DARWIN_O_CLOEXEC,
+  int fd = open(part_path, DARWIN_O_WRONLY | DARWIN_O_CREAT | DARWIN_O_TRUNC | DARWIN_O_CLOEXEC,
                 0644);
   if (fd >= 0) {
     (void)write(fd, line, (size_t)n);
     close(fd);
-    rename(kLastLaunchPart, kLastLaunchPath);
+    rename(part_path, final_path);
   }
 }
 
+static void write_last_launch(const char* status, const char* bundle_id, const char* detail) {
+  write_status_file(kLastLaunchPart, kLastLaunchPath, status, bundle_id, detail);
+}
+
+static void write_foreground(const char* status, const char* bundle_id, const char* detail) {
+  write_status_file(kForegroundPart, kForegroundPath, status, bundle_id, detail);
+}
+
+// Queries frontmost iOS UI application bundle ID.
+// Returns:
+//   1: a non-SpringBoard app is frontmost (`out` holds its bundle ID)
+//   0: SpringBoard / Home Screen is frontmost
+//  -1: monitor APIs unavailable
+static int query_frontmost_bundle(char* out, size_t cap) {
+  if (cap > 0) out[0] = '\0';
+  load_fbs_framework();
+  if (!g_fbs_monitor) {
+    void* mon_cls = cls_named("FBSDisplayLayoutMonitor");
+    void* cfg_cls = cls_named("FBSDisplayLayoutMonitorConfiguration");
+    if (mon_cls && cfg_cls) {
+      void* cfg = msg0(cfg_cls, "configurationForDefaultMainDisplayMonitor");
+      if (cfg) g_fbs_monitor = msg1(mon_cls, "monitorWithConfiguration:", cfg);
+    }
+  }
+  if (g_fbs_monitor) {
+    void* layout = msg0(g_fbs_monitor, "currentLayout");
+    if (layout) {
+      void* elements = msg0(layout, "elements");
+      uintptr_t count = msg_uint0(elements, "count");
+      void* sel_is_app = sel("isUIApplicationElement");
+      void* sel_bid = sel("bundleIdentifier");
+      for (uintptr_t i = 0; i < count; ++i) {
+        void* el = msg_at(elements, i);
+        if (!el) continue;
+        if (!msg_bool1(el, "respondsToSelector:", sel_is_app) ||
+            !msg_bool1(el, "respondsToSelector:", sel_bid)) {
+          continue;
+        }
+        if (!msg_bool0(el, "isUIApplicationElement")) continue;
+        const char* bid = ns_utf8(msg0(el, "bundleIdentifier"));
+        if (bid && bid[0] && strcmp(bid, "com.apple.springboard") != 0) {
+          snprintf(out, cap, "%s", bid);
+          return 1;
+        }
+      }
+      return 0;
+    }
+  }
+
+  typedef const void* (*sbs_frontmost_fn)(void);
+  static sbs_frontmost_fn sbs_frontmost = NULL;
+  static int sbs_tried = 0;
+  if (!sbs_tried) {
+    void* h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                     DARWIN_RTLD_NOW);
+    if (h) sbs_frontmost = (sbs_frontmost_fn)dlsym(h, "SBSCopyFrontmostApplicationDisplayIdentifier");
+    sbs_tried = 1;
+  }
+  if (sbs_frontmost) {
+    const void* cf_bid = sbs_frontmost();
+    if (!cf_bid) return 0;
+    bool got = CFStringGetCString(cf_bid, out, (long)cap, CF_STRING_ENCODING_UTF8) != 0;
+    CFRelease(cf_bid);
+    if (!got || !out[0] || strcmp(out, "com.apple.springboard") == 0) return 0;
+    return 1;
+  }
+  return -1;
+}
+
+static void foreground_watch_work(void* ctx) {
+  uint32_t my_gen = (uint32_t)(uintptr_t)ctx;
+  char target[256];
+  snprintf(target, sizeof target, "%s", g_watch_bundle);
+  if (!target[0]) return;
+
+  long elapsed_ms = 0;
+  int seen_fg = 0;
+  int sb_streak = 0;
+  int unknown_streak = 0;
+
+  for (;;) {
+    usleep(350000);
+    elapsed_ms += 350;
+    if (g_watch_gen != my_gen) return;
+
+    void* pool = objc_autoreleasePoolPush();
+    char front[256];
+    int rc = query_frontmost_bundle(front, sizeof front);
+    objc_autoreleasePoolPop(pool);
+
+    if (g_watch_gen != my_gen) return;
+
+    if (rc == 1 && strcmp(front, target) == 0) {
+      if (!seen_fg) {
+        seen_fg = 1;
+        write_foreground("ACTIVE", target, "fg");
+        log_msg("app foreground: %s", target);
+      }
+      sb_streak = 0;
+      unknown_streak = 0;
+    } else if (rc == 0) {
+      sb_streak++;
+      unknown_streak = 0;
+      if (seen_fg && sb_streak >= 2) {
+        char ms_buf[32];
+        snprintf(ms_buf, sizeof ms_buf, "%ld", elapsed_ms);
+        log_msg("app exited to SpringBoard: %s (%ld ms)", target, elapsed_ms);
+        write_foreground("EXITED", target, ms_buf);
+        return;
+      }
+      if (!seen_fg && elapsed_ms >= 5000 && sb_streak >= 3) {
+        char ms_buf[32];
+        snprintf(ms_buf, sizeof ms_buf, "%ld", elapsed_ms);
+        log_msg("app failed to enter foreground: %s (%ld ms)", target, elapsed_ms);
+        write_foreground("CRASHED", target, ms_buf);
+        return;
+      }
+    } else if (rc == -1) {
+      unknown_streak++;
+      if (unknown_streak >= 15) {
+        log_msg("foreground monitor unavailable for %s", target);
+        return;
+      }
+    }
+  }
+}
+
+static void start_foreground_watch(const char* bundle_id) {
+  snprintf(g_watch_bundle, sizeof g_watch_bundle, "%s", bundle_id);
+  uint32_t gen = ++g_watch_gen;
+  write_foreground("LAUNCHING", bundle_id, "0");
+  void* q = dispatch_get_global_queue(DARWIN_QOS_CLASS_USER_INITIATED, 0);
+  dispatch_async_f(q, (void*)(uintptr_t)gen, foreground_watch_work);
+}
+
 static void (^const kFbsCompletion)(void*, void*) = ^(void* process, void* error) {
+  void* pool = objc_autoreleasePoolPush();
   (void)process;
   g_fbs_ok = (error == NULL) ? 1 : 0;
   if (error) {
-    log_msg("FBSOpenApplicationService error: %s", ns_err_desc(error));
+    const char* desc = ns_err_desc(error);
+    snprintf(g_fbs_err, sizeof g_fbs_err, "%s", desc ? desc : "fbs_error");
+    log_msg("FBSOpenApplicationService error: %s", g_fbs_err);
+  } else {
+    g_fbs_err[0] = '\0';
   }
+  objc_autoreleasePoolPop(pool);
   g_fbs_done = 1;
 };
 
@@ -486,19 +651,17 @@ static bool try_open_with_ls(const char* bundle_id) {
   return ok;
 }
 
-static bool try_open_with_fbs(const char* bundle_id) {
-  static int loaded = 0;
-  if (!loaded) {
-    dlopen("/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",
-           DARWIN_RTLD_NOW);
-    loaded = 1;
-  }
+static bool try_open_with_fbs(const char* bundle_id, int* fbs_avail) {
+  *fbs_avail = 0;
+  load_fbs_framework();
   void* cls = cls_named("FBSOpenApplicationService");
   if (!cls) return false;
   void* svc = msg0(cls, "serviceWithDefaultShellEndpoint");
   if (!svc) return false;
+  *fbs_avail = 1;
   g_fbs_done = 0;
   g_fbs_ok = 0;
+  snprintf(g_fbs_err, sizeof g_fbs_err, "fbs_timeout");
   void* bid_ns = ns_str(bundle_id);
   ((void (*)(void*, void*, void*, void*, void (^)(void*, void*)))objc_msgSend)(
       svc, sel("openApplication:withOptions:completion:"), bid_ns, NULL, kFbsCompletion);
@@ -536,20 +699,27 @@ static void launch_bundle_id(const char* bundle_id) {
     scan_inbox();
   }
 
-  for (int attempt = 0; attempt < 3; ++attempt) {
-    if (try_open_with_ls(bundle_id)) {
-      write_last_launch("OK", bundle_id, "ls");
-      return;
-    }
-    if (try_open_with_fbs(bundle_id)) {
-      write_last_launch("OK", bundle_id, "fbs");
-      return;
-    }
-    if (try_open_with_sbs(bundle_id)) {
-      write_last_launch("OK", bundle_id, "sbs");
-      return;
-    }
-    if (attempt < 2) usleep(500000);
+  if (try_open_with_ls(bundle_id)) {
+    write_last_launch("OK", bundle_id, "ls");
+    start_foreground_watch(bundle_id);
+    return;
+  }
+
+  int fbs_avail = 0;
+  if (try_open_with_fbs(bundle_id, &fbs_avail)) {
+    write_last_launch("OK", bundle_id, "fbs");
+    start_foreground_watch(bundle_id);
+    return;
+  }
+  if (fbs_avail) {
+    write_last_launch("FAIL", bundle_id, g_fbs_err[0] ? g_fbs_err : "fbs_failed");
+    return;
+  }
+
+  if (try_open_with_sbs(bundle_id)) {
+    write_last_launch("OK", bundle_id, "sbs");
+    start_foreground_watch(bundle_id);
+    return;
   }
   write_last_launch("FAIL", bundle_id, "open_failed");
 }
@@ -573,35 +743,30 @@ static void uninstall_bundle_id(const char* bundle_id) {
   }
 }
 
-static void handle_control_text(const char* raw) {
-  if (!raw) return;
+static bool parse_control_text(const char* raw, char* verb_out, size_t verb_cap,
+                               char* bid_out, size_t bid_cap) {
+  verb_out[0] = '\0';
+  bid_out[0] = '\0';
+  if (!raw) return false;
   const char* p = raw;
   while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
-  if (!*p) return;
+  if (!*p) return false;
 
-  char verb[32];
   size_t vi = 0;
   while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
-    if (vi + 1 < sizeof verb) verb[vi++] = *p;
+    if (vi + 1 < verb_cap) verb_out[vi++] = *p;
     ++p;
   }
-  verb[vi] = '\0';
+  verb_out[vi] = '\0';
 
   while (*p == ' ' || *p == '\t') ++p;
-  char bundle_id[256];
   size_t bi = 0;
   while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
-    if (bi + 1 < sizeof bundle_id) bundle_id[bi++] = *p;
+    if (bi + 1 < bid_cap) bid_out[bi++] = *p;
     ++p;
   }
-  bundle_id[bi] = '\0';
-  if (!bundle_id[0]) return;
-
-  if (strcmp(verb, "launch") == 0) {
-    launch_bundle_id(bundle_id);
-  } else if (strcmp(verb, "uninstall") == 0) {
-    uninstall_bundle_id(bundle_id);
-  }
+  bid_out[bi] = '\0';
+  return verb_out[0] != '\0' && bid_out[0] != '\0';
 }
 
 static void scan_control(void) {
@@ -610,20 +775,50 @@ static void scan_control(void) {
   void* names = msg2(fm, "contentsOfDirectoryAtPath:error:", ns_str(kControlDir), NULL);
   void* sorted = msg1(names, "sortedArrayUsingSelector:", sel("compare:"));
   uintptr_t count = msg_uint0(sorted, "count");
+
+  char pending_launch[256];
+  pending_launch[0] = '\0';
+  int skipped_launches = 0;
+
   for (uintptr_t i = 0; i < count; ++i) {
     void* item_pool = objc_autoreleasePoolPush();
     void* name_ns = msg_at(sorted, i);
     const char* name = ns_utf8(name_ns);
     if (name && name[0] != '.' && !msg_bool1(name_ns, "hasSuffix:", ns_str(".part"))) {
       void* path_ns = msg1(ns_str(kControlDir), "stringByAppendingPathComponent:", name_ns);
-      void* text_ns = ((void* (*)(void*, void*, void*, uintptr_t, void**))objc_msgSend)(
-          cls_named("NSString"), sel("stringWithContentsOfFile:encoding:error:"), path_ns,
-          NS_UTF8_STRING_ENCODING, NULL);
-      const char* text = ns_utf8(text_ns);
-      msg2(fm, "removeItemAtPath:error:", path_ns, NULL);
-      if (text) handle_control_text(text);
+      const char* cpath = ns_utf8(path_ns);
+      char text[512];
+      text[0] = '\0';
+      if (cpath) {
+        int fd = open(cpath, DARWIN_O_RDONLY | DARWIN_O_CLOEXEC);
+        if (fd >= 0) {
+          long nr = read(fd, text, sizeof text - 1);
+          if (nr > 0) text[nr] = '\0';
+          close(fd);
+        }
+        if (unlink(cpath) != 0) {
+          log_msg("unlink %s failed: %s", cpath, strerror(*__error()));
+        }
+      }
+      char verb[32];
+      char bid[256];
+      if (parse_control_text(text, verb, sizeof verb, bid, sizeof bid)) {
+        if (strcmp(verb, "uninstall") == 0) {
+          uninstall_bundle_id(bid);
+        } else if (strcmp(verb, "launch") == 0) {
+          if (pending_launch[0] != '\0') skipped_launches++;
+          snprintf(pending_launch, sizeof pending_launch, "%s", bid);
+        }
+      }
     }
     objc_autoreleasePoolPop(item_pool);
+  }
+
+  if (skipped_launches > 0) {
+    log_msg("coalesced %d duplicate/stale launch commands -> %s", skipped_launches, pending_launch);
+  }
+  if (pending_launch[0] != '\0') {
+    launch_bundle_id(pending_launch);
   }
   objc_autoreleasePoolPop(pool);
 }

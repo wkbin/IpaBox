@@ -253,4 +253,6 @@
     <string name="launching_app">Launching %1$s…</string>
     <string name="launching_app_hint">Starting inside iOS container</string>
     <string name="direct_launch_failed">Direct launch failed for %1$s (%2$s). You can open it manually inside the container.</string>
+    <string name="app_exited_unexpectedly">%1$s exited unexpectedly.</string>
+    <string name="app_crashed_on_launch">%1$s closed during launch. Check Settings → Share logs for details.</string>
 </resources>

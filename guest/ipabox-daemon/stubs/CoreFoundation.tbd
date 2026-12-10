@@ -9,5 +9,6 @@ exports:
     symbols:
       - _CFRelease
       - _CFStringCreateWithCString
+      - _CFStringGetCString
       - _CFUserNotificationDisplayNotice
 ...
