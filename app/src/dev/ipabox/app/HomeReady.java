@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.ipabox.app;
+
+import android.content.Context;
+import android.os.FileObserver;
+
+import java.io.File;
+
+/**
+ * Watches /private/var/idroid/home-ready to notify PanelView and ContainerActivity once
+ * guest SpringBoard/BackBoard has finished startup.
+ */
+final class HomeReady {
+    private static final String NAME = "home-ready";
+
+    private static File dir(Context c) {
+        return new File(Kernel.home(c), "root/private/var/idroid");
+    }
+
+    static void forget(Context c) {
+        new File(dir(c), NAME).delete();
+    }
+
+    private final File dir;
+    private final PanelView panel;
+    private final Runnable onReadyCallback;
+    private FileObserver observer;
+
+    HomeReady(Context c, PanelView panel, Runnable onReadyCallback) {
+        this.dir = dir(c);
+        this.panel = panel;
+        this.onReadyCallback = onReadyCallback;
+    }
+
+    boolean isReadyNow() {
+        return new File(dir, NAME).exists();
+    }
+
+    @SuppressWarnings("deprecation")
+    synchronized void start() {
+        stop();
+        dir.mkdirs();
+        observer = new FileObserver(dir.getPath(), FileObserver.MOVED_TO | FileObserver.CLOSE_WRITE | FileObserver.CREATE) {
+            @Override
+            public void onEvent(int event, String path) {
+                if (NAME.equals(path)) check();
+            }
+        };
+        observer.startWatching();
+        check();
+    }
+
+    synchronized void stop() {
+        if (observer != null) observer.stopWatching();
+        observer = null;
+    }
+
+    private void check() {
+        boolean ready = isReadyNow();
+        panel.onReady(ready);
+        if (ready && onReadyCallback != null) onReadyCallback.run();
+    }
+}

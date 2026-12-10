@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 容器主页（LauncherActivity）。 -->
+    <string name="app_name">IpaBox</string>
+    <string name="launcher_subtitle">iOS 应用容器</string>
+    <string name="container_running">运行中 · %1$s</string>
+    <string name="container_stopped">已停止 · %1$s</string>
+    <string name="container_need_setup">需要初始化运行时</string>
+    <string name="container_mode_gpu">Vulkan GPU 加速</string>
+    <string name="container_mode_cpu">CPU 软渲染</string>
+    <string name="btn_import_ipa">导入安装 IPA</string>
+    <string name="btn_open_desktop">打开 iOS 桌面</string>
+    <string name="btn_stop_container">关闭容器</string>
+    <string name="btn_start_setup">开始初始化</string>
+    <string name="setup_card_title">准备 iOS 容器运行时</string>
+    <string name="setup_card_body">首次使用前，需要先检测设备环境并安装/解包基础 iOS 运行时。</string>
+    <string name="section_installed_apps">已安装的 IPA 应用</string>
+    <string name="section_system_apps">内置系统应用</string>
+    <string name="no_ipa_apps_title">还没有安装任何 IPA 应用</string>
+    <string name="no_ipa_apps_body">点击上方“导入安装 IPA”，或在文件管理器里把未加密（已砸壳）的 .ipa 分享/打开方式选为 IpaBox。</string>
+    <string name="ipa_installing">正在向容器导入 %1$s…</string>
+    <string name="ipa_installed_notice">%1$s 已投递到容器安装队列，正在拉起容器…</string>
+    <string name="direct_launch_fallback">正在打开容器… 若停留在 iOS 桌面，请点击 %1$s 图标启动（直启需构建 ipabox-daemon）。</string>
+    <string name="app_info_version">版本 %1$s</string>
+    <string name="app_launch">启动应用</string>
+    <string name="app_uninstall">卸载应用</string>
+    <string name="app_uninstalled">%1$s 已加入卸载队列。</string>
+    <string name="container_stopping">正在安全关闭容器并保存 GPU 管线缓存…</string>
+
+    <!-- 容器面板状态。 -->
+    <string name="status_first_boot">正在首次初始化 IpaBox 容器</string>
+    <string name="status_first_boot_detail">正在构建应用注册库，大约需要一分钟；以后启动会很快。</string>
+    <string name="status_failed">容器运行时未能启动</string>
+    <string name="status_failed_detail">日志位于 files/ikernel.log</string>
+
+    <!-- 首次引导（SetupActivity）。 -->
+    <string name="setup_step">第 %1$d 步，共 %2$d 步</string>
+    <string name="next">下一步</string>
+    <string name="back">上一步</string>
+    <string name="retry">重新检测</string>
+
+    <string name="welcome_title">欢迎使用 IpaBox</string>
+    <string name="welcome_body">IpaBox 在 Android 上通过独立容器直接运行未加密的 iOS IPA 应用。\n\n首次使用前需要检查处理器与 GPU 支持情况，并从 Apple 服务器下载基础系统文件（约 %1$s）或从本地 IPSW 安装。系统固件属于 Apple 软件，按 Apple 许可协议使用。\n\n此过程只需一次，安装后即可反复导入和运行 IPA。</string>
+    <string name="welcome_start">开始</string>
+
+    <string name="device_title">设备检查</string>
+    <string name="device_body">IpaBox 直接在本机 ARM64 处理器上运行 iOS 二进制，需要：</string>
+    <string name="device_cpu">处理器</string>
+    <string name="device_cpu_ok">64 位 ARM，支持所需指令</string>
+    <string name="device_cpu_emulated">缺少 %1$s，将软件模拟，启动可能稍慢。</string>
+    <string name="device_cpu_bad">缺少：%1$s，无法运行。</string>
+    <string name="device_cpu_not64">不是 64 位 ARM 处理器。</string>
+    <string name="device_kernel">Linux 内核</string>
+    <string name="device_kernel_ok">%1$s</string>
+    <string name="device_kernel_bad">%1$s：需要 %2$s 或更新内核。</string>
+    <string name="device_memory">内存</string>
+    <string name="device_memory_ok">%1$s</string>
+    <string name="device_memory_low">%1$s：建议至少 8 GB 内存。</string>
+    <string name="device_storage">可用存储</string>
+    <string name="device_storage_ok">可用 %1$s</string>
+    <string name="device_storage_low">可用 %1$s，需要 %2$s。</string>
+    <string name="device_storage_local">可用 %1$s：足够从本地 IPSW 安装；在线下载需要 %2$s。</string>
+    <string name="device_storage_installed">可用 %1$s（运行时已就绪）</string>
+    <string name="device_unsupported">当前设备不支持运行 IpaBox 容器。</string>
+
+    <string name="gpu_title">图形与 GPU</string>
+    <string name="gpu_body">IpaBox 使用本机 Vulkan 驱动翻译 Metal 渲染（已内置 Mali-G925 / 天玑 9400 与 120 Hz 适配）。</string>
+    <string name="gpu_checking">正在检测 GPU…</string>
+    <string name="gpu_ok">Vulkan GPU 加速可用。</string>
+    <string name="gpu_no_host">当前构建缺少 GPU 宿主库：将退回 CPU 渲染。</string>
+    <string name="gpu_refused">GPU 特性未通过校验：将退回 CPU 渲染（较慢）。</string>
+
+    <string name="background_title">容器后台进程</string>
+    <string name="background_body">Android 12+ 默认限制单个 App 最多 32 个子进程（幽灵进程限制），必须解除以免容器后台被杀。</string>
+    <string name="phantom_item">子进程限制</string>
+    <string name="phantom_off">已解除</string>
+    <string name="phantom_adb_confirmed">已用 ADB 解除（已确认）</string>
+    <string name="phantom_on">开启中：容器可能被系统强杀</string>
+    <string name="phantom_not_needed">当前 Android 版本无此限制。</string>
+    <string name="phantom_how_settings">在开发者选项中打开<b>停用子进程限制</b>后返回即可。</string>
+    <string name="phantom_how_devoptions">前往<b>关于手机</b>连续点击<b>版本号</b> 7 次开启开发者选项。</string>
+    <string name="phantom_how_adb">请在电脑上打开 USB 调试运行 ADB 命令：</string>
+    <string name="phantom_how_adb_fallback">如果找不到系统开关，可在电脑运行 ADB 命令解除：</string>
+    <string name="phantom_open_devoptions">打开开发者选项</string>
+    <string name="phantom_open_about">打开关于手机</string>
+    <string name="phantom_copy">复制命令</string>
+    <string name="phantom_copied">已复制</string>
+    <string name="phantom_did_adb">我已通过 ADB 解除</string>
+    <string name="phantom_adb_xiaomi">小米/红米/POCO 需同时开启<b>USB 调试（安全设置）</b>。</string>
+    <string name="phantom_adb_note">手机重启后系统可能会重置 ADB 参数，如遇闪退请重新执行一次。</string>
+    <string name="battery_item">电池优化</string>
+    <string name="battery_off">已设为无限制</string>
+    <string name="battery_on">受限中：系统可能会挂起容器</string>
+    <string name="battery_allow">允许后台无限制运行</string>
+    <string name="vendor_hint">vivo、小米、OPPO、华为等机型建议在系统应用设置里同时开启自启动与允许后台高耗电。</string>
+
+    <string name="firmware_title">基础系统运行时</string>
+    <string name="firmware_body">适用于 %3$s 的 iOS %1$s（%2$s），从 Apple 服务器仅拉取容器必要文件（约 %4$s）。</string>
+    <string name="firmware_installed">基础运行时已安装。</string>
+    <string name="firmware_metered">当前为计费网络，下载大小 %1$s。</string>
+    <string name="firmware_download">下载</string>
+    <string name="firmware_pause">暂停</string>
+    <string name="firmware_resume">继续</string>
+    <string name="firmware_progress">%1$s / %2$s</string>
+    <string name="firmware_speed">%1$s/s · 剩余约 %2$s</string>
+    <string name="firmware_connecting">正在连接 Apple…</string>
+    <string name="firmware_waiting">连接中断，%1$d 秒后重试…</string>
+    <string name="firmware_verifying">正在校验文件…</string>
+    <string name="firmware_paused">已暂停</string>
+    <string name="firmware_error">下载失败：%1$s</string>
+    <string name="firmware_no_space">可用空间不足</string>
+    <string name="firmware_downloaded">下载并校验完成。</string>
+    <string name="install_body">正在本机解包并构建运行环境，需要几分钟，期间可切出 App。</string>
+    <string name="install_starting">正在启动准备…</string>
+    <string name="install_system">正在解包系统文件</string>
+    <string name="install_cryptex">正在解包共享缓存</string>
+    <string name="install_cache">正在准备共享缓存</string>
+    <string name="install_registry">正在生成硬件描述</string>
+    <string name="install_data">正在建立容器数据卷</string>
+    <string name="install_start">开始准备</string>
+    <string name="install_failed">准备失败：%1$s</string>
+    <string name="install_keep_open">正在估算剩余时间…</string>
+    <string name="time_left">剩余约 %1$s</string>
+    <string name="notification_title_install">正在准备 IpaBox 运行时</string>
+    <string name="firmware_delete">删除下载包</string>
+
+    <string name="first_boot_title">准备就绪</string>
+    <string name="first_boot_body">首次进入容器会花约 1 分钟构建应用注册库。\n\n• 之后在 IpaBox 主页即可直接导入、管理和启动 IPA 应用。\n• 运行时左边缘右滑为 iOS 返回手势，正常退出可回到 IpaBox 主页并保持容器常驻。</string>
+    <string name="first_boot_start">进入 IpaBox</string>
+    <string name="first_boot_no_firmware">运行时尚未安装。</string>
+
+    <string name="minutes">%1$d 分钟</string>
+    <string name="hours_minutes">%1$d 小时 %2$d 分钟</string>
+    <string name="seconds">不到一分钟</string>
+
+    <string name="notification_channel">运行时下载</string>
+    <string name="notification_title">正在下载 IpaBox 运行时</string>
+
+    <!-- IPA 安装器。 -->
+    <string name="ipa_target">安装到 IpaBox</string>
+    <string name="ipa_not_ipa">不是 IPA 文件：%1$s</string>
+    <string name="ipa_not_zip">%1$s 不是有效的 ZIP/IPA 压缩包。</string>
+    <string name="ipa_no_payload">%1$s 缺少 Payload/ 目录。</string>
+    <string name="ipa_no_ios">请先在 IpaBox 中完成基础运行时设置。</string>
+    <string name="ipa_no_space">空间不足：需要 %1$s，可用 %2$s。</string>
+    <string name="ipa_read_failed">无法读取 %1$s。</string>
+
+    <string name="local_open">选择本地 IPSW</string>
+    <string name="local_install">正在从本地 IPSW 准备</string>
+    <string name="local_cancel">取消准备</string>
+    <string name="local_hint">选择本地 iPhone 14 原版 IPSW，可省去完整系统下载。</string>
+
+    <!-- 设置页（SettingsActivity）。 -->
+    <string name="settings_title">设置</string>
+    <string name="settings_version">版本 %1$s</string>
+    <string name="settings_runtime_group">容器生命周期</string>
+    <string name="settings_status_label">运行状态</string>
+    <string name="settings_power_off">关闭容器</string>
+    <string name="settings_power_off_detail">安全停止运行时并向磁盘保存 Vulkan 管线缓存</string>
+    <string name="settings_gpu_group">图形与性能（重启容器生效）</string>
+    <string name="settings_gpu_enable">开启硬件 GPU 渲染</string>
+    <string name="settings_gpu_enable_detail">Vulkan Metal 翻译器（支持 Mali-G925 与 Adreno）</string>
+    <string name="settings_hz_enable">锁定 120 Hz 高刷新率</string>
+    <string name="settings_hz_enable_detail">使用 ASurfaceTransaction 帧率锁定减少高刷闪烁</string>
+    <string name="settings_backdrop_disable">禁用 CA Backdrop Compute</string>
+    <string name="settings_backdrop_disable_detail">大幅降低移动端 GPU 上的半透明毛玻璃 compute 卡顿风暴</string>
+    <string name="settings_logs">分享诊断日志</string>
+    <string name="settings_logs_detail">打包容器、GPU Host 与启动日志为 ZIP 文件</string>
+    <string name="logs_collecting">正在收集日志…</string>
+    <string name="logs_failed">收集日志失败：%1$s</string>
+    <string name="settings_about">关于 IpaBox</string>
+    <string name="settings_licenses">开源许可与致谢</string>
+    <string name="about_body">IpaBox 是一个面向 Android 的路线 3 无缝 iOS 应用容器（dev.ipabox.app），将原生 IPA 管理启动器与优化的 Darwin/Mach + Vulkan GPU 运行时结合在一起。</string>
+    <string name="about_firmware">iOS 系统文件属于 Apple 软件，按 Apple 许可协议在本地准备使用；IpaBox 本身不含任何 Apple 固件，且与 Apple、Google 无关。</string>
+    <string name="licenses_body">IpaBox 基于 GPL-3.0-or-later 自由软件协议开源发布，不提供任何担保。</string>
+    <string name="licenses_gpl">GNU 通用公共许可证</string>
+    <string name="licenses_notices">第三方依赖声明</string>
+    <string name="licenses_components">上游与核心组件</string>
+    <string name="licenses_missing">构建包中缺少：%1$s</string>
+    <string name="toggle_on">已开启</string>
+    <string name="toggle_off">已关闭</string>
+</resources>

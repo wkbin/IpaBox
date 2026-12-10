@@ -1,0 +1,182 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Container Launcher (LauncherActivity). -->
+    <string name="app_name">IpaBox</string>
+    <string name="launcher_subtitle">iOS App Container</string>
+    <string name="container_running">Running · %1$s</string>
+    <string name="container_stopped">Stopped · %1$s</string>
+    <string name="container_need_setup">Runtime setup needed</string>
+    <string name="container_mode_gpu">Vulkan GPU</string>
+    <string name="container_mode_cpu">CPU Fallback</string>
+    <string name="btn_import_ipa">Import IPA</string>
+    <string name="btn_open_desktop">Open Desktop</string>
+    <string name="btn_stop_container">Power Off</string>
+    <string name="btn_start_setup">Run Setup</string>
+    <string name="setup_card_title">Prepare iOS Container Runtime</string>
+    <string name="setup_card_body">Check this device and unpack the base iOS runtime once before launching IPA apps.</string>
+    <string name="section_installed_apps">Installed IPA Apps</string>
+    <string name="section_system_apps">System Apps</string>
+    <string name="no_ipa_apps_title">No IPA apps installed yet</string>
+    <string name="no_ipa_apps_body">Tap "Import IPA" or share any decrypted .ipa file to IpaBox from your file manager.</string>
+    <string name="ipa_installing">Installing %1$s into container…</string>
+    <string name="ipa_installed_notice">%1$s queued for installation. Starting container…</string>
+    <string name="direct_launch_fallback">Opening container… If it stops at the desktop, launch %1$s from its icon (direct launch requires ipabox-daemon).</string>
+    <string name="app_info_version">Version %1$s</string>
+    <string name="app_launch">Launch</string>
+    <string name="app_uninstall">Uninstall</string>
+    <string name="app_uninstalled">%1$s queued for removal.</string>
+    <string name="container_stopping">Stopping container and saving GPU cache…</string>
+
+    <!-- The panel, while iOS is not on it yet. -->
+    <string name="status_first_boot">Starting IpaBox container for the first time</string>
+    <string name="status_first_boot_detail">Building app registry. This takes about a minute once; later starts are faster.</string>
+    <string name="status_failed">Container runtime did not start</string>
+    <string name="status_failed_detail">Check files/ikernel.log</string>
+
+    <!-- The first-run guide (SetupActivity). -->
+    <string name="setup_step">Step %1$d of %2$d</string>
+    <string name="next">Next</string>
+    <string name="back">Back</string>
+    <string name="retry">Check again</string>
+
+    <string name="welcome_title">Welcome to IpaBox</string>
+    <string name="welcome_body">IpaBox runs decrypted iOS apps inside an isolated container directly on your Android device.\n\nBefore the first launch, the setup checks your processor and GPU, then downloads the base iOS system libraries from Apple\'s servers (about %1$s) or installs from a local IPSW. Firmware is Apple\'s software used under Apple\'s license.\n\nThis is a one-time setup.</string>
+    <string name="welcome_start">Start</string>
+
+    <string name="device_title">This device</string>
+    <string name="device_body">IpaBox runs native ARM64 binaries directly on your processor. It needs:</string>
+    <string name="device_cpu">Processor</string>
+    <string name="device_cpu_ok">64-bit ARM with required instructions</string>
+    <string name="device_cpu_emulated">Without %1$s: emulated in software. Startup may be slower.</string>
+    <string name="device_cpu_bad">Missing: %1$s. Cannot run on this processor.</string>
+    <string name="device_cpu_not64">Not a 64-bit ARM processor.</string>
+    <string name="device_kernel">Linux kernel</string>
+    <string name="device_kernel_ok">%1$s</string>
+    <string name="device_kernel_bad">%1$s: %2$s or later is needed.</string>
+    <string name="device_memory">Memory</string>
+    <string name="device_memory_ok">%1$s</string>
+    <string name="device_memory_low">%1$s: 8 GB is recommended.</string>
+    <string name="device_storage">Free storage</string>
+    <string name="device_storage_ok">%1$s free</string>
+    <string name="device_storage_low">%1$s free: %2$s are needed.</string>
+    <string name="device_storage_local">%1$s free: enough for local IPSW. Downloading needs %2$s.</string>
+    <string name="device_storage_installed">%1$s free (runtime installed)</string>
+    <string name="device_unsupported">This device cannot run the IpaBox runtime.</string>
+
+    <string name="gpu_title">Graphics</string>
+    <string name="gpu_body">IpaBox translates Metal graphics to Vulkan on your phone\'s GPU (with Mali-G925 / 120 Hz support enabled).</string>
+    <string name="gpu_checking">Checking the GPU…</string>
+    <string name="gpu_ok">Vulkan GPU acceleration is ready.</string>
+    <string name="gpu_no_host">No GPU host binary in this build: falling back to CPU rendering.</string>
+    <string name="gpu_refused">GPU driver refused by Metal translator: falling back to CPU rendering.</string>
+
+    <string name="background_title">Container processes</string>
+    <string name="background_body">Android 12+ limits an app to 32 child processes (“phantom process” limit). Lift it so container daemons stay alive.</string>
+    <string name="phantom_item">Child process limit</string>
+    <string name="phantom_off">Lifted</string>
+    <string name="phantom_adb_confirmed">Lifted with ADB (confirmed)</string>
+    <string name="phantom_on">On: container processes may be killed</string>
+    <string name="phantom_not_needed">Not applicable on this Android version.</string>
+    <string name="phantom_how_settings">Turn on <b>Disable child process restrictions</b> in Developer options, then return.</string>
+    <string name="phantom_how_devoptions">Open <b>About phone</b> and tap <b>Build number</b> seven times to enable Developer options.</string>
+    <string name="phantom_how_adb">On this Android version lift the limit from a computer with ADB:</string>
+    <string name="phantom_how_adb_fallback">Or lift it from a computer with ADB:</string>
+    <string name="phantom_open_devoptions">Open Developer options</string>
+    <string name="phantom_open_about">Open About phone</string>
+    <string name="phantom_copy">Copy commands</string>
+    <string name="phantom_copied">Copied</string>
+    <string name="phantom_did_adb">I did it with ADB</string>
+    <string name="phantom_adb_xiaomi">On Xiaomi/Redmi/POCO phones also enable <b>USB debugging (Security settings)</b>.</string>
+    <string name="phantom_adb_note">A phone reboot may reset ADB flags; re-run if apps get killed later.</string>
+    <string name="battery_item">Battery optimization</string>
+    <string name="battery_off">Unrestricted for IpaBox</string>
+    <string name="battery_on">Restricted: Android may suspend the container</string>
+    <string name="battery_allow">Allow unrestricted</string>
+    <string name="vendor_hint">On vivo, Xiaomi, OPPO, Huawei, etc., also allow auto-start and background activity for IpaBox in system settings.</string>
+
+    <string name="firmware_title">Base Runtime Firmware</string>
+    <string name="firmware_body">iOS %1$s (%2$s) for %3$s from Apple\'s servers (%4$s download, stripped to core runtime files).</string>
+    <string name="firmware_installed">Base runtime is installed.</string>
+    <string name="firmware_metered">Metered connection: download is %1$s.</string>
+    <string name="firmware_download">Download</string>
+    <string name="firmware_pause">Pause</string>
+    <string name="firmware_resume">Continue</string>
+    <string name="firmware_progress">%1$s of %2$s</string>
+    <string name="firmware_speed">%1$s/s · about %2$s left</string>
+    <string name="firmware_connecting">Connecting to Apple…</string>
+    <string name="firmware_waiting">Connection lost. Retrying in %1$d s…</string>
+    <string name="firmware_verifying">Verifying download…</string>
+    <string name="firmware_paused">Paused</string>
+    <string name="firmware_error">Download failed: %1$s</string>
+    <string name="firmware_no_space">Not enough free storage</string>
+    <string name="firmware_downloaded">Downloaded and verified.</string>
+    <string name="install_body">Unpacking and preparing the container runtime. You can leave the app during this step.</string>
+    <string name="install_starting">Starting…</string>
+    <string name="install_system">Unpacking system files</string>
+    <string name="install_cryptex">Unpacking shared cache</string>
+    <string name="install_cache">Preparing shared cache</string>
+    <string name="install_registry">Generating device profile</string>
+    <string name="install_data">Creating container data volume</string>
+    <string name="install_start">Prepare</string>
+    <string name="install_failed">Prepare failed: %1$s</string>
+    <string name="install_keep_open">Estimating remaining time…</string>
+    <string name="time_left">about %1$s left</string>
+    <string name="notification_title_install">Preparing IpaBox runtime</string>
+    <string name="firmware_delete">Delete download</string>
+
+    <string name="first_boot_title">Ready to Launch</string>
+    <string name="first_boot_body">First container initialization builds the app registry in about a minute.\n\n• Once booted, use IpaBox home to import and launch IPA apps.\n• Android\'s left-edge swipe works inside apps; backing out returns to IpaBox while keeping the container warm.</string>
+    <string name="first_boot_start">Open IpaBox</string>
+    <string name="first_boot_no_firmware">Runtime is not installed yet.</string>
+
+    <string name="minutes">%1$d min</string>
+    <string name="hours_minutes">%1$d h %2$d min</string>
+    <string name="seconds">under a minute</string>
+
+    <string name="notification_channel">Runtime download</string>
+    <string name="notification_title">Downloading IpaBox base runtime</string>
+
+    <!-- IPA Installer. -->
+    <string name="ipa_target">Install in IpaBox</string>
+    <string name="ipa_not_ipa">Not an IPA file: %1$s</string>
+    <string name="ipa_not_zip">%1$s is not a valid ZIP/IPA archive.</string>
+    <string name="ipa_no_payload">%1$s has no Payload/ folder.</string>
+    <string name="ipa_no_ios">Finish setting up IpaBox runtime first.</string>
+    <string name="ipa_no_space">Not enough storage: %1$s needed, %2$s free.</string>
+    <string name="ipa_read_failed">Could not read %1$s.</string>
+
+    <string name="local_open">Open local IPSW</string>
+    <string name="local_install">Preparing from local IPSW</string>
+    <string name="local_cancel">Cancel preparation</string>
+    <string name="local_hint">Select the iPhone 14 IPSW from local storage to avoid full download.</string>
+
+    <!-- SettingsActivity. -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_version">Version %1$s</string>
+    <string name="settings_runtime_group">Container Runtime</string>
+    <string name="settings_status_label">Runtime Status</string>
+    <string name="settings_power_off">Power off container</string>
+    <string name="settings_power_off_detail">Gracefully stop runtime and save Vulkan pipeline cache</string>
+    <string name="settings_gpu_group">Graphics &amp; Performance (Restart to apply)</string>
+    <string name="settings_gpu_enable">Hardware GPU rendering</string>
+    <string name="settings_gpu_enable_detail">Vulkan Metal translator (Mali-G925 &amp; Adreno supported)</string>
+    <string name="settings_hz_enable">Lock 120 Hz display rate</string>
+    <string name="settings_hz_enable_detail">Use ASurfaceTransaction frame rate lock when screen supports &gt;60 Hz</string>
+    <string name="settings_backdrop_disable">Disable CA backdrop compute</string>
+    <string name="settings_backdrop_disable_detail">Reduces compute dispatch storms and frame spikes on Mali/mobile GPUs</string>
+    <string name="settings_logs">Share logs</string>
+    <string name="settings_logs_detail">Container, GPU host and setup logs in a ZIP archive</string>
+    <string name="logs_collecting">Collecting logs…</string>
+    <string name="logs_failed">Failed to collect logs: %1$s</string>
+    <string name="settings_about">About IpaBox</string>
+    <string name="settings_licenses">Licenses &amp; Credits</string>
+    <string name="about_body">IpaBox is a Route-3 seamless iOS app container for Android (`dev.ipabox.app`), pairing a native IPA launcher with an optimized Darwin/Mach &amp; Vulkan GPU runtime.</string>
+    <string name="about_firmware">iOS system files are Apple software prepared on-device under Apple\'s license. IpaBox contains no Apple firmware and is not affiliated with Apple or Google.</string>
+    <string name="licenses_body">IpaBox is free software licensed under GPL-3.0-or-later with no warranty.</string>
+    <string name="licenses_gpl">GNU General Public License</string>
+    <string name="licenses_notices">Third-party notices</string>
+    <string name="licenses_components">Upstream &amp; Components</string>
+    <string name="licenses_missing">Build asset missing: %1$s</string>
+    <string name="toggle_on">Enabled</string>
+    <string name="toggle_off">Disabled</string>
+</resources>

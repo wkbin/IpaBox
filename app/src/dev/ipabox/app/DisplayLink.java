@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.ipabox.app;
+
+import android.view.Surface;
+
+/**
+ * JNI bridge to libipaboxpanel.so (zero-copy SurfaceControl presentation).
+ */
+final class DisplayLink {
+    private static PanelView owner;
+    static final boolean LOADED = load();
+
+    private static boolean load() {
+        try {
+            System.loadLibrary("ipaboxpanel");
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    static synchronized void surface(PanelView view, Surface surface) {
+        if (!LOADED || (surface == null && owner != view)) return;
+        owner = surface == null ? null : view;
+        setSurface(surface);
+    }
+
+    static synchronized void panel(PanelView view, int left, int top, int width, int height, boolean on) {
+        if (view == owner) setPanel(left, top, width, height, on);
+    }
+
+    static synchronized void alpha(PanelView view, float alpha) {
+        if (view == owner) setAlpha(alpha);
+    }
+
+    static long frames() {
+        return LOADED ? frameCount() : 0;
+    }
+
+    static synchronized void frameRate(PanelView view, float hz) {
+        if (view == owner) setFrameRate(hz);
+    }
+
+    private static native void setSurface(Surface surface);
+    private static native void setFrameRate(float hz);
+    private static native void setAlpha(float alpha);
+    private static native long frameCount();
+    private static native void setPanel(int left, int top, int width, int height, boolean on);
+
+    private DisplayLink() { }
+}

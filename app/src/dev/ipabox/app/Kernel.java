@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.ipabox.app;
+
+import android.content.Context;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Container process lifecycle manager: boots ikernel + GPU host, tracks running status,
+ * and gracefully stops gpu-host via SIGTERM so Vulkan pipeline caches flush to disk.
+ */
+final class Kernel {
+    private static final String TAG = "IpaBox";
+    private static final long HOST_EXIT_MS = 3000;
+    private static Process process;
+
+    enum State { NO_FIRMWARE, RUNNING, FAILED }
+
+    private Kernel() { }
+
+    static File home(Context c) {
+        return c.getFilesDir();
+    }
+
+    static boolean hasFirmware(Context c) {
+        return new File(home(c), "root/sbin/launchd").exists();
+    }
+
+    static boolean isRunning() {
+        return (process != null && process.isAlive()) || panelAnswers();
+    }
+
+    static synchronized State boot(Context c) {
+        if (!hasFirmware(c)) return State.NO_FIRMWARE;
+        if (process != null && process.isAlive()) return State.RUNNING;
+        if (panelAnswers()) return State.RUNNING;
+        killAll();
+        File home = home(c);
+        HomeReady.forget(c);
+        String ikernel = c.getApplicationInfo().nativeLibraryDir + "/libikernel.so";
+        List<String> cmd = new ArrayList<>();
+        cmd.add(ikernel);
+        cmd.add("--root");
+        cmd.add(new File(home, "root").getPath());
+        GuestFiles.install(c, new File(home, "root"));
+        cmd.addAll(GpuHost.start(c, home));
+        cmd.addAll(lines(new File(home, "ikernel.args")));
+        List<String> program = lines(new File(home, "ikernel.run"));
+        if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
+        try {
+            process = new ProcessBuilder(cmd)
+                    .directory(home)
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(home, "ikernel.log"))
+                    .start();
+            Log.i(TAG, "booted: " + ikernel);
+            return State.RUNNING;
+        } catch (IOException e) {
+            Log.e(TAG, "cannot start ikernel", e);
+            return State.FAILED;
+        }
+    }
+
+    static List<String> lines(File f) {
+        List<String> args = new ArrayList<>();
+        if (!f.exists()) return args;
+        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+            for (String line; (line = r.readLine()) != null; )
+                if (!line.trim().isEmpty()) args.add(line.trim());
+        } catch (IOException e) {
+            Log.w(TAG, "cannot read " + f, e);
+        }
+        return args;
+    }
+
+    static synchronized void shutdown() {
+        killAll();
+        process = null;
+    }
+
+    private static boolean panelAnswers() {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress("127.0.0.1", PanelLink.PORT), 250);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static void killAll() {
+        File[] entries = new File("/proc").listFiles();
+        if (entries == null) return;
+        int self = android.os.Process.myPid();
+        List<Integer> hosts = new ArrayList<>();
+        for (File e : entries) {
+            int pid;
+            try {
+                pid = Integer.parseInt(e.getName());
+            } catch (NumberFormatException x) {
+                continue;
+            }
+            if (pid == self) continue;
+            try {
+                String exe = Os.readlink("/proc/" + pid + "/exe");
+                if (exe.endsWith("/libikernel.so")) {
+                    android.os.Process.killProcess(pid);
+                } else if (exe.endsWith("/" + GpuHost.HOST)) {
+                    hosts.add(pid);
+                } else {
+                    for (String program : GpuHost.PROGRAMS)
+                        if (exe.endsWith("/" + program)) android.os.Process.killProcess(pid);
+                }
+            } catch (ErrnoException x) {
+                // ignore
+            }
+        }
+        for (int pid : hosts) {
+            try {
+                Os.kill(pid, OsConstants.SIGTERM);
+            } catch (ErrnoException ignored) { }
+        }
+        long deadline = android.os.SystemClock.uptimeMillis() + HOST_EXIT_MS;
+        for (int pid : hosts) {
+            while (new File("/proc/" + pid).exists() && android.os.SystemClock.uptimeMillis() < deadline) {
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException x) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (new File("/proc/" + pid).exists()) android.os.Process.killProcess(pid);
+        }
+    }
+}

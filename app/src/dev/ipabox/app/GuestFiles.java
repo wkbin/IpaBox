@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dev.ipabox.app;
+
+import android.content.Context;
+import android.util.Log;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Enumeration;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Installs guest audio HAL, daemon/installer binary, launchd job entry, and shallow 8-bit
+ * framebuffer preference into the container root at boot.
+ */
+final class GuestFiles {
+    private static final String TAG = "IpaBox";
+
+    private GuestFiles() { }
+
+    static void install(Context c, File root) {
+        copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
+        if (installDaemon(c, root)) installerJob(c, root);
+        shallowFramebuffer(root);
+    }
+
+    private static boolean installDaemon(Context c, File root) {
+        File libexec = new File(root, "usr/libexec");
+        if (ContainerBridge.hasDirectLaunchDaemon(c)) {
+            byte[] bytes = readApkAsset(c, "assets/daemon/ipabox-daemon");
+            if (bytes != null) return writeExecutable(new File(libexec, "idroid-installd"), bytes);
+        }
+        return copy(c, "assets/installer/", libexec) > 0;
+    }
+
+    private static boolean writeExecutable(File target, byte[] bytes) {
+        try {
+            target.getParentFile().mkdirs();
+            if (target.exists() && target.length() == bytes.length && Arrays.equals(bytes, readAll(target))) return true;
+            File fresh = new File(target.getPath() + ".new");
+            try (OutputStream out = new FileOutputStream(fresh)) {
+                out.write(bytes);
+            }
+            if (!fresh.renameTo(target)) return false;
+            target.setExecutable(true, false);
+            return true;
+        } catch (IOException e) {
+            Log.w(TAG, "cannot install daemon", e);
+            return false;
+        }
+    }
+
+    private static void shallowFramebuffer(File root) {
+        File f = new File(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist");
+        String key = "CAEnableDeepFramebuffer";
+        try {
+            if (f.exists() && new String(readAll(f), StandardCharsets.ISO_8859_1).contains(key)) return;
+            if (!f.getParentFile().isDirectory() && !f.getParentFile().mkdirs()) throw new IOException("no " + f.getParent());
+            String plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                    + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                    + "<plist version=\"1.0\">\n<dict>\n\t<key>" + key + "</key>\n\t<false/>\n</dict>\n</plist>\n";
+            File fresh = new File(f.getPath() + ".new");
+            try (OutputStream out = new FileOutputStream(fresh)) {
+                out.write(plist.getBytes(StandardCharsets.UTF_8));
+            }
+            fresh.setReadable(true, false);
+            if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot set CAEnableDeepFramebuffer", e);
+        }
+    }
+
+    private static void installerJob(Context c, File root) {
+        File cache = new File(root, "System/Library/xpc/launchd.plist");
+        try {
+            byte[] all = readAll(cache);
+            if (new String(all, StandardCharsets.ISO_8859_1).contains("dev.idroid.installd")) return;
+            File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+            if (!fwprep.exists()) return;
+            Process p = new ProcessBuilder(fwprep.getPath(), "job", "-root", root.getPath())
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
+                    .start();
+            if (!p.waitFor(30, TimeUnit.SECONDS)) p.destroy();
+        } catch (IOException e) {
+            Log.w(TAG, "cannot add installer job", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static byte[] readApkAsset(Context c, String entryName) {
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            ZipEntry e = apk.getEntry(entryName);
+            if (e == null) return null;
+            try (InputStream in = apk.getInputStream(e)) {
+                return readAll(in);
+            }
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static int copy(Context c, String prefix, File to) {
+        int files = 0;
+        try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
+                ZipEntry e = all.nextElement();
+                if (e.isDirectory() || !e.getName().startsWith(prefix)) continue;
+                files++;
+                File f = new File(to, e.getName().substring(prefix.length()));
+                if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
+                f.getParentFile().mkdirs();
+                byte[] bytes;
+                try (InputStream in = apk.getInputStream(e)) {
+                    bytes = readAll(in);
+                }
+                if (f.exists() && f.length() == bytes.length && Arrays.equals(bytes, readAll(f))) continue;
+                File fresh = new File(f.getPath() + ".new");
+                try (OutputStream out = new FileOutputStream(fresh)) {
+                    out.write(bytes);
+                }
+                if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
+                f.setExecutable(true, false);
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "cannot install " + prefix, e);
+            return 0;
+        }
+        return files;
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream all = new ByteArrayOutputStream();
+        byte[] buf = new byte[65536];
+        for (int n; (n = in.read(buf)) > 0; ) all.write(buf, 0, n);
+        return all.toByteArray();
+    }
+
+    private static byte[] readAll(File f) throws IOException {
+        try (InputStream in = new FileInputStream(f)) {
+            return readAll(in);
+        }
+    }
+}

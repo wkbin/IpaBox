@@ -1,0 +1,63 @@
+name: Build and Check
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  daemon:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build guest ipabox-daemon (arm64e)
+        run: bash scripts/build-daemon.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ipabox-daemon
+          path: build/guest/ipabox-daemon
+
+  native-and-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Android NDK r29 and SDK 36
+        run: |
+          SDK="$ANDROID_HOME"
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" >/dev/null
+      - name: Build Android JNI libs
+        run: |
+          ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash scripts/build-native.sh
+      - name: Compile Android resources and Java sources
+        run: |
+          SDK="$ANDROID_HOME"
+          BT="$SDK/build-tools/36.0.0"
+          JAR="$SDK/platforms/android-36/android.jar"
+          mkdir -p build/ci/res build/ci/gen build/ci/classes build/ci/dex
+          "$BT/aapt2" compile --dir app/res -o build/ci/res.zip
+          "$BT/aapt2" link --debug-mode -o build/ci/base.apk -I "$JAR" --manifest app/AndroidManifest.xml --java build/ci/gen build/ci/res.zip
+          javac --release 8 -Xlint:-options -cp "$JAR" -d build/ci/classes $(find app/src build/ci/gen -name '*.java')
+          "$BT/d8" --lib "$JAR" --min-api 26 --output build/ci/dex $(find build/ci/classes -name '*.class')
+      - name: Run BinaryPlist unit test
+        run: |
+          python3 - <<'PY'
+          import plistlib, pathlib
+          data = {
+              "CFBundleIdentifier": "com.example.ipabox",
+              "CFBundleDisplayName": "TestApp",
+              "CFBundleShortVersionString": "1.2.3",
+              "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}},
+              "UIDeviceFamily": [1, 2],
+              "LSRequiresIPhoneOS": True,
+          }
+          pathlib.Path("build/ci/test_bin.plist").write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_BINARY))
+          pathlib.Path("build/ci/test_xml.plist").write_bytes(plistlib.dumps(data, fmt=plistlib.FMT_XML))
+          PY
+          javac --release 8 -cp build/ci/classes -d build/ci/classes tests/TestBinaryPlist.java
+          java -cp build/ci/classes TestBinaryPlist build/ci/test_bin.plist build/ci/test_xml.plist

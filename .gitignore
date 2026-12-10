@@ -1,0 +1,12 @@
+build/
+out/
+tmp/
+*.apk
+*.ap_
+*.dex
+*.class
+*.keystore
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
