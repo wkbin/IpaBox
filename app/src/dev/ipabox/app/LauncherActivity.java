@@ -37,9 +37,6 @@ public final class LauncherActivity extends Activity {
     private static final int PICK_IPA = 101;
     private static final int BG = 0xFF0A0B0E, CARD = 0xFF171920, CARD_ALT = 0xFF20242E,
             WHITE = 0xFFF5F5F7, GREY = 0xFF8E8E93, GREEN = 0xFF3DDC84, AMBER = 0xFFFFB340;
-    private static final int[] TILE_PALETTE = {
-            0xFF2E7D32, 0xFF1565C0, 0xFF6A1B9A, 0xFFC62828, 0xFF00695C, 0xFFEF6C00
-    };
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private LinearLayout content;
@@ -83,11 +80,30 @@ public final class LauncherActivity extends Activity {
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
-        if (IpaInstaller.ACTION.equals(intent.getAction())) {
+        String action = intent.getAction();
+        if (IpaInstaller.ACTION.equals(action)) {
             IpaInstaller.handle(this, intent, () -> runOnUiThread(() -> {
                 refreshAll();
                 startActivity(new Intent(this, ContainerActivity.class));
             }));
+        } else if (HomeShortcuts.ACTION_LAUNCH_APP.equals(action)) {
+            String bundleId = intent.getStringExtra(ContainerActivity.EXTRA_BUNDLE_ID);
+            String appName = intent.getStringExtra(ContainerActivity.EXTRA_APP_NAME);
+            setIntent(new Intent());
+            if (Setup.needed(this)) {
+                startActivity(new Intent(this, SetupActivity.class));
+                return;
+            }
+            if (bundleId != null && !bundleId.isEmpty()) {
+                String label = (appName != null && !appName.isEmpty()) ? appName : bundleId;
+                if (!ContainerBridge.hasDirectLaunchDaemon(this)) {
+                    Toast.makeText(this, getString(R.string.direct_launch_fallback, label), Toast.LENGTH_LONG).show();
+                }
+                Intent i = new Intent(this, ContainerActivity.class);
+                i.putExtra(ContainerActivity.EXTRA_BUNDLE_ID, bundleId);
+                i.putExtra(ContainerActivity.EXTRA_APP_NAME, label);
+                startActivity(i);
+            }
         }
     }
 
@@ -125,6 +141,9 @@ public final class LauncherActivity extends Activity {
             boolean running = !setupNeeded && Kernel.isRunning();
             List<AppRegistry.AppInfo> userApps = setupNeeded ? java.util.Collections.emptyList() : AppRegistry.scanUserApps(app);
             List<AppRegistry.AppInfo> sysApps = setupNeeded ? java.util.Collections.emptyList() : AppRegistry.scanSystemApps(app);
+            if (!setupNeeded) {
+                HomeShortcuts.syncShortcuts(app, userApps, sysApps);
+            }
             runOnUiThread(() -> render(setupNeeded, running, userApps, sysApps));
         });
     }
@@ -261,9 +280,8 @@ public final class LauncherActivity extends Activity {
 
     private View buildAppTile(AppRegistry.AppInfo app) {
         LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.HORIZONTAL);
-        tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setPadding(dp(12), dp(12), dp(12), dp(12));
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setPadding(dp(12), dp(12), dp(12), dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(CARD);
         bg.setCornerRadius(dp(14));
@@ -276,6 +294,10 @@ public final class LauncherActivity extends Activity {
             return true;
         });
 
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
         if (app.icon != null) {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(app.icon);
@@ -284,7 +306,7 @@ public final class LauncherActivity extends Activity {
             clip.setCornerRadius(dp(10));
             iv.setBackground(clip);
             iv.setClipToOutline(true);
-            tile.addView(iv, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            top.addView(iv, new LinearLayout.LayoutParams(dp(42), dp(42)));
         } else {
             TextView badge = new TextView(this);
             String ch = app.displayName.isEmpty() ? "?" : app.displayName.substring(0, 1).toUpperCase();
@@ -294,10 +316,10 @@ public final class LauncherActivity extends Activity {
             badge.setTypeface(Typeface.DEFAULT_BOLD);
             badge.setGravity(Gravity.CENTER);
             GradientDrawable bgIcon = new GradientDrawable();
-            bgIcon.setColor(TILE_PALETTE[Math.abs(app.bundleId.hashCode()) % TILE_PALETTE.length]);
+            bgIcon.setColor(HomeShortcuts.tileColor(app.bundleId));
             bgIcon.setCornerRadius(dp(10));
             badge.setBackground(bgIcon);
-            tile.addView(badge, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            top.addView(badge, new LinearLayout.LayoutParams(dp(42), dp(42)));
         }
 
         LinearLayout meta = new LinearLayout(this);
@@ -321,7 +343,26 @@ public final class LauncherActivity extends Activity {
         sub.setEllipsize(TextUtils.TruncateAt.END);
         meta.addView(sub);
 
-        tile.addView(meta, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(meta, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        tile.addView(top, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        TextView pinBtn = new TextView(this);
+        pinBtn.setText(R.string.app_pin_home);
+        pinBtn.setTextColor(GREEN);
+        pinBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        pinBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        pinBtn.setGravity(Gravity.CENTER);
+        pinBtn.setPadding(dp(8), dp(5), dp(8), dp(5));
+        GradientDrawable pinBg = new GradientDrawable();
+        pinBg.setColor(CARD_ALT);
+        pinBg.setCornerRadius(dp(8));
+        pinBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pinBg, null));
+        pinBtn.setOnClickListener(v -> HomeShortcuts.pinToHomeScreen(this, app));
+        LinearLayout.LayoutParams pinLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pinLp.topMargin = dp(8);
+        tile.addView(pinBtn, pinLp);
         return tile;
     }
 
@@ -336,20 +377,38 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showAppMenu(AppRegistry.AppInfo app) {
-        AlertDialog.Builder b = new AlertDialog.Builder(this)
-                .setTitle(app.displayName)
-                .setMessage(app.bundleId + (app.version.isEmpty() ? "" : "\n" + getString(R.string.app_info_version, app.version)))
-                .setPositiveButton(R.string.app_launch, (d, w) -> launchApp(app))
-                .setNegativeButton(R.string.back, null);
-        if (!app.system && ContainerBridge.hasDirectLaunchDaemon(this)) {
-            b.setNeutralButton(R.string.app_uninstall, (d, w) -> {
-                io.execute(() -> {
-                    ContainerBridge.requestUninstall(getApplicationContext(), app.bundleId);
-                    runOnUiThread(() -> Toast.makeText(this, getString(R.string.app_uninstalled, app.displayName), Toast.LENGTH_SHORT).show());
-                });
-            });
-        }
-        b.show();
+        boolean canUninstall = !app.system && ContainerBridge.hasDirectLaunchDaemon(this);
+        String[] items = canUninstall
+                ? new String[] {
+                        getString(R.string.app_launch),
+                        getString(R.string.app_pin_home_detail),
+                        getString(R.string.app_uninstall)
+                }
+                : new String[] {
+                        getString(R.string.app_launch),
+                        getString(R.string.app_pin_home_detail)
+                };
+        String title = app.version.isEmpty()
+                ? app.displayName
+                : app.displayName + " · v" + app.version;
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        launchApp(app);
+                    } else if (which == 1) {
+                        HomeShortcuts.pinToHomeScreen(this, app);
+                    } else if (which == 2 && canUninstall) {
+                        io.execute(() -> {
+                            ContainerBridge.requestUninstall(getApplicationContext(), app.bundleId);
+                            runOnUiThread(() -> Toast.makeText(
+                                    this, getString(R.string.app_uninstalled, app.displayName),
+                                    Toast.LENGTH_SHORT).show());
+                        });
+                    }
+                })
+                .setNegativeButton(R.string.back, null)
+                .show();
     }
 
     private void pickIpa() {

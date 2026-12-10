@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -104,15 +105,52 @@ final class AppRegistry {
     }
 
     private static Bitmap loadIcon(File appDir, String prefix) {
-        String[] candidates = prefix == null ? new String[] {"AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "Icon.png"}
+        String[] candidates = prefix == null
+                ? new String[] {"AppIcon60x60@3x.png", "AppIcon60x60@2x.png", "Icon.png"}
                 : new String[] {prefix + "@3x.png", prefix + "@2x.png", prefix + ".png", prefix};
         for (String name : candidates) {
-            File f = new File(appDir, name);
-            if (f.isFile()) {
-                Bitmap b = BitmapFactory.decodeFile(f.getPath());
-                if (b != null) return b;
+            Bitmap b = decodeIconFile(new File(appDir, name));
+            if (b != null) return b;
+        }
+        File[] files = appDir.listFiles();
+        if (files == null) return null;
+        String lowerPrefix = prefix == null ? "" : prefix.toLowerCase(Locale.ROOT);
+        List<File> matches = new ArrayList<>();
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String n = f.getName().toLowerCase(Locale.ROOT);
+            if (!n.endsWith(".png")) continue;
+            if (n.contains("launch") || n.contains("default")) continue;
+            if ((!lowerPrefix.isEmpty() && n.startsWith(lowerPrefix))
+                    || n.startsWith("appicon") || n.startsWith("icon")) {
+                matches.add(f);
             }
         }
+        Collections.sort(matches, (a, b) -> {
+            int r = Integer.compare(iconRank(b.getName()), iconRank(a.getName()));
+            return r != 0 ? r : Long.compare(b.length(), a.length());
+        });
+        for (File f : matches) {
+            Bitmap b = decodeIconFile(f);
+            if (b != null) return b;
+        }
         return null;
+    }
+
+    private static int iconRank(String name) {
+        String n = name.toLowerCase(Locale.ROOT);
+        if (n.contains("@3x")) return 3;
+        if (n.contains("@2x")) return 2;
+        return 1;
+    }
+
+    private static Bitmap decodeIconFile(File f) {
+        if (!f.isFile()) return null;
+        try {
+            byte[] png = ApplePng.normalize(f);
+            return BitmapFactory.decodeByteArray(png, 0, png.length);
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 }

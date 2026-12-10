@@ -23,8 +23,13 @@
     <string name="direct_launch_fallback">Opening container… If it stops at the desktop, launch %1$s from its icon (direct launch requires ipabox-daemon).</string>
     <string name="app_info_version">Version %1$s</string>
     <string name="app_launch">Launch</string>
+    <string name="app_pin_home">Pin to Home</string>
+    <string name="app_pin_home_detail">Add to Android Home Screen (with iOS badge)</string>
     <string name="app_uninstall">Uninstall</string>
     <string name="app_uninstalled">%1$s queued for removal.</string>
+    <string name="shortcut_pin_requested">Adding %1$s to Home Screen. On vivo/Xiaomi/OPPO, enable &quot;Home screen shortcuts&quot; in App Info if no prompt appears.</string>
+    <string name="shortcut_updated">%1$s is already on Home Screen; icon and iOS badge updated.</string>
+    <string name="shortcut_unsupported">Your Android launcher does not support pinned shortcuts.</string>
     <string name="container_stopping">Stopping container and saving GPU cache…</string>
 
     <!-- The panel, while iOS is not on it yet. -->
