@@ -1,0 +1,18 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios, arm64e-ios ]
+install-name: '/usr/lib/libobjc.A.dylib'
+current-version: 228
+compatibility-version: 1
+exports:
+  - targets: [ arm64-ios, arm64e-ios ]
+    symbols:
+      - _objc_autoreleasePoolPop
+      - _objc_autoreleasePoolPush
+      - _objc_getClass
+      - _objc_msgSend
+      - _objc_opt_isKindOfClass
+      - _objc_release
+      - _objc_retain
+      - _sel_registerName
+...

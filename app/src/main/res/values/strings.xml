@@ -250,4 +250,7 @@
     <string name="ota_trust_and_retry">Trust &amp; Retry</string>
     <string name="ota_tls_untrusted_hint">HTTPS certificate is untrusted (common for internal self-signed servers). Check trust above and tap Trust &amp; Retry — no Android CA installation is needed.</string>
     <string name="ota_failed">Install failed: %1$s</string>
+    <string name="launching_app">Launching %1$s…</string>
+    <string name="launching_app_hint">Starting inside iOS container</string>
+    <string name="direct_launch_failed">Direct launch failed for %1$s (%2$s). You can open it manually inside the container.</string>
 </resources>

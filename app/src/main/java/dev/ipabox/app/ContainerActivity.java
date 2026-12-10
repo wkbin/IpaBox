@@ -21,8 +21,11 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.window.BackEvent;
 import android.window.OnBackAnimationCallback;
 import android.window.OnBackInvokedDispatcher;
@@ -40,8 +43,16 @@ public final class ContainerActivity extends Activity {
     private PanelView panel;
     private HomeReady homeReady;
     private String pendingBundleId;
+    private volatile boolean kernelReadyForLaunch;
 
     private final Handler fpsHandler = new Handler(Looper.getMainLooper());
+    private FrameLayout launchOverlay;
+    private ImageView launchIconView;
+    private TextView launchTitleView;
+    private String activeLaunchBundleId;
+    private String activeLaunchAppName;
+    private long launchOverlayShownAtMs;
+    private long launchDispatchedAtMs;
     private View edgeHandle;
     private LinearLayout controlPill;
     private TextView fpsLabel;
@@ -91,6 +102,9 @@ public final class ContainerActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        launchOverlay = buildLaunchOverlay();
+        root.addView(launchOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         if (ContainerSettings.isFloatingBarEnabled(this)) {
             attachFloatingControls(root);
         }
@@ -114,9 +128,12 @@ public final class ContainerActivity extends Activity {
         String bundle = intent.getStringExtra(EXTRA_BUNDLE_ID);
         String appName = intent.getStringExtra(EXTRA_APP_NAME);
         if (bundle != null && !bundle.isEmpty()) {
+            showLaunchOverlay(bundle, appName);
             updateRecentsIdentity(bundle, appName);
             pendingBundleId = bundle;
-            if (homeReady != null && homeReady.isReadyNow()) dispatchPendingLaunch();
+            if (kernelReadyForLaunch && homeReady != null && homeReady.isReadyNow()) {
+                dispatchPendingLaunch();
+            }
         }
     }
 
@@ -142,6 +159,15 @@ public final class ContainerActivity extends Activity {
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
                     setTaskDescription(new ActivityManager.TaskDescription(label, finalIcon));
+                    if (launchIconView != null && bundleId.equals(activeLaunchBundleId)) {
+                        if (finalIcon != null) {
+                            launchIconView.setImageBitmap(finalIcon);
+                            launchIconView.setVisibility(View.VISIBLE);
+                        }
+                        if (launchTitleView != null) {
+                            launchTitleView.setText(getString(R.string.launching_app, label));
+                        }
+                    }
                 }
             });
         }, "recents-meta").start();
@@ -149,10 +175,14 @@ public final class ContainerActivity extends Activity {
 
     private synchronized void dispatchPendingLaunch() {
         if (pendingBundleId == null) return;
-        String target = pendingBundleId;
+        final String target = pendingBundleId;
         pendingBundleId = null;
         final android.content.Context app = getApplicationContext();
-        new Thread(() -> ContainerBridge.requestLaunch(app, target), "launch-app").start();
+        runOnUiThread(() -> startLaunchPolling(target));
+        new Thread(() -> {
+            ContainerBridge.clearLastLaunchResult(app);
+            ContainerBridge.requestLaunch(app, target);
+        }, "launch-app").start();
     }
 
     private void backWithoutGesture() {
@@ -230,15 +260,19 @@ public final class ContainerActivity extends Activity {
     protected void onStart() {
         super.onStart();
         activityStarted = true;
+        kernelReadyForLaunch = false;
         final android.content.Context app = getApplicationContext();
         new Thread(() -> {
             boolean first = Setup.firstBoot(app);
             Kernel.State state = Kernel.boot(app);
+            kernelReadyForLaunch = (state == Kernel.State.RUNNING);
             homeReady.start();
-            if (state == Kernel.State.FAILED)
+            if (state == Kernel.State.FAILED) {
+                runOnUiThread(this::hideLaunchOverlayImmediate);
                 panel.setStatus(app.getString(R.string.status_failed), app.getString(R.string.status_failed_detail));
-            else if (first)
+            } else if (first) {
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
+            }
         }, "boot").start();
         link.start();
         sound = new AudioLink();
@@ -248,13 +282,158 @@ public final class ContainerActivity extends Activity {
     @Override
     protected void onStop() {
         activityStarted = false;
+        kernelReadyForLaunch = false;
         fpsHandler.removeCallbacks(fpsTick);
+        fpsHandler.removeCallbacks(pollLaunchResult);
+        fpsHandler.removeCallbacks(fadeOutOverlayTask);
+        hideLaunchOverlayImmediate();
         sound.stop();
         link.stop();
         homeReady.stop();
         link = new PanelLink(panel);
         panel.setLink(link);
         super.onStop();
+    }
+
+    private final Runnable fadeOutOverlayTask = this::fadeOutLaunchOverlay;
+
+    private final Runnable pollLaunchResult = new Runnable() {
+        @Override
+        public void run() {
+            String target = activeLaunchBundleId;
+            if (!activityStarted || target == null || launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) {
+                return;
+            }
+            String result = ContainerBridge.readLastLaunchResult(getApplicationContext());
+            String okPrefix = "OK " + target;
+            String failPrefix = "FAIL " + target;
+            if (result != null && (result.equals(okPrefix) || result.startsWith(okPrefix + " "))) {
+                fpsHandler.removeCallbacks(fadeOutOverlayTask);
+                fpsHandler.postDelayed(fadeOutOverlayTask, 450L);
+                return;
+            }
+            if (result != null && (result.equals(failPrefix) || result.startsWith(failPrefix + " "))) {
+                String reason = result.length() > failPrefix.length() ? result.substring(failPrefix.length()).trim() : "unknown";
+                String label = (activeLaunchAppName != null && !activeLaunchAppName.isEmpty()) ? activeLaunchAppName : target;
+                fadeOutLaunchOverlay();
+                Toast.makeText(ContainerActivity.this,
+                        getString(R.string.direct_launch_failed, label, reason), Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (launchDispatchedAtMs > 0 && SystemClock.uptimeMillis() - launchDispatchedAtMs >= 4500L) {
+                fadeOutLaunchOverlay();
+                return;
+            }
+            fpsHandler.postDelayed(this, 150L);
+        }
+    };
+
+    private FrameLayout buildLaunchOverlay() {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(0xFF0E1117);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setVisibility(View.GONE);
+        overlay.setOnClickListener(v -> {
+            if (SystemClock.uptimeMillis() - launchOverlayShownAtMs >= 1500L) {
+                fadeOutLaunchOverlay();
+            }
+        });
+
+        LinearLayout center = new LinearLayout(this);
+        center.setOrientation(LinearLayout.VERTICAL);
+        center.setGravity(Gravity.CENTER);
+        center.setPadding(dp(32), dp(32), dp(32), dp(32));
+
+        launchIconView = new ImageView(this);
+        launchIconView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(84), dp(84));
+        ilp.bottomMargin = dp(20);
+        center.addView(launchIconView, ilp);
+
+        launchTitleView = new TextView(this);
+        launchTitleView.setTextColor(0xFFF5F5F7);
+        launchTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        launchTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        launchTitleView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.bottomMargin = dp(8);
+        center.addView(launchTitleView, tlp);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(R.string.launching_app_hint);
+        subtitle.setTextColor(0xFF9EA4B0);
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = dp(24);
+        center.addView(subtitle, slp);
+
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        center.addView(spinner, new LinearLayout.LayoutParams(dp(28), dp(28)));
+
+        overlay.addView(center, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        return overlay;
+    }
+
+    private void showLaunchOverlay(String bundleId, String appName) {
+        if (launchOverlay == null || !ContainerBridge.hasDirectLaunchDaemon(this)) return;
+        fpsHandler.removeCallbacks(pollLaunchResult);
+        fpsHandler.removeCallbacks(fadeOutOverlayTask);
+        activeLaunchBundleId = bundleId;
+        activeLaunchAppName = appName;
+        launchOverlayShownAtMs = SystemClock.uptimeMillis();
+        launchDispatchedAtMs = 0L;
+        String label = (appName != null && !appName.isEmpty()) ? appName : bundleId;
+        launchIconView.setImageDrawable(null);
+        launchIconView.setVisibility(View.GONE);
+        launchTitleView.setText(getString(R.string.launching_app, label));
+        launchOverlay.animate().cancel();
+        launchOverlay.setAlpha(1f);
+        launchOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void startLaunchPolling(String bundleId) {
+        if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
+        if (activeLaunchBundleId != null && !activeLaunchBundleId.equals(bundleId)) return;
+        activeLaunchBundleId = bundleId;
+        launchDispatchedAtMs = SystemClock.uptimeMillis();
+        fpsHandler.removeCallbacks(pollLaunchResult);
+        fpsHandler.postDelayed(pollLaunchResult, 150L);
+    }
+
+    private void fadeOutLaunchOverlay() {
+        fpsHandler.removeCallbacks(pollLaunchResult);
+        fpsHandler.removeCallbacks(fadeOutOverlayTask);
+        if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
+        activeLaunchBundleId = null;
+        launchDispatchedAtMs = 0L;
+        launchOverlay.animate()
+                .alpha(0f)
+                .setDuration(220L)
+                .withEndAction(() -> {
+                    if (launchOverlay != null) {
+                        launchOverlay.setVisibility(View.GONE);
+                        launchOverlay.setAlpha(1f);
+                    }
+                })
+                .start();
+    }
+
+    private void hideLaunchOverlayImmediate() {
+        fpsHandler.removeCallbacks(pollLaunchResult);
+        fpsHandler.removeCallbacks(fadeOutOverlayTask);
+        activeLaunchBundleId = null;
+        launchDispatchedAtMs = 0L;
+        if (launchOverlay != null) {
+            launchOverlay.animate().cancel();
+            launchOverlay.setVisibility(View.GONE);
+            launchOverlay.setAlpha(1f);
+        }
     }
 
     private void attachFloatingControls(FrameLayout root) {

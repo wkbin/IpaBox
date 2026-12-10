@@ -63,8 +63,10 @@ jobs:
           java -cp build/ci/classes TestBinaryPlist build/ci/fixtures/test_bin.plist build/ci/fixtures/test_xml.plist
           java -cp build/ci/classes TestApplePng
           java -cp build/ci/classes TestOtaInstaller
-      - name: Run CLI unit tests (ipabox-dev)
-        run: python3 tests/test_dev_bridge_cli.py
+      - name: Run CLI and Mach-O codesign unit tests
+        run: |
+          python3 tests/test_dev_bridge_cli.py
+          python3 tests/test_codesign_macho.py
       - uses: actions/upload-artifact@v4
         with:
           name: ipabox-native-arm64

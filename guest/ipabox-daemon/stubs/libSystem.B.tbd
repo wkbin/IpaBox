@@ -1,0 +1,42 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios, arm64e-ios ]
+install-name: '/usr/lib/libSystem.B.dylib'
+current-version: 1351
+compatibility-version: 1
+exports:
+  - targets: [ arm64-ios, arm64e-ios ]
+    symbols:
+      - _access
+      - _chmod
+      - _close
+      - _dispatch_async_f
+      - _dispatch_get_global_queue
+      - _dlopen
+      - _dlsym
+      - ___error
+      - _free
+      - _malloc
+      - _memcmp
+      - _memcpy
+      - _memset
+      - _mkdir
+      - _mkfifo
+      - _notify_register_dispatch
+      - __NSConcreteGlobalBlock
+      - _open
+      - _read
+      - _rename
+      - _sleep
+      - _snprintf
+      - ___stack_chk_fail
+      - ___stack_chk_guard
+      - _strcmp
+      - _strerror
+      - _strlen
+      - _strncmp
+      - _unlink
+      - _usleep
+      - _vsnprintf
+      - _write
+...

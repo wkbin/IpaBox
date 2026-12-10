@@ -8,8 +8,10 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -46,11 +48,31 @@ final class ContainerBridge {
     }
 
     static boolean requestLaunch(Context c, String bundleId) {
-        return sendCommand(c, "launch " + bundleId + "\n");
+        boolean queued = sendCommand(c, "launch " + bundleId + "\n");
+        if (queued) Log.i(TAG, "queued launch " + bundleId);
+        return queued;
     }
 
     static boolean requestUninstall(Context c, String bundleId) {
         return sendCommand(c, "uninstall " + bundleId + "\n");
+    }
+
+    static void clearLastLaunchResult(Context c) {
+        File f = new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.last-launch");
+        if (f.exists()) f.delete();
+    }
+
+    static String readLastLaunchResult(Context c) {
+        File f = new File(Kernel.home(c), "root/private/var/mobile/Media/IpaBoxControl/.last-launch");
+        if (!f.isFile() || f.length() == 0 || f.length() > 4096) return null;
+        try (FileInputStream in = new FileInputStream(f)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[256];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+            return out.toString("UTF-8").trim();
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
     private static boolean sendCommand(Context c, String cmd) {

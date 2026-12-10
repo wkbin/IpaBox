@@ -1,0 +1,13 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios, arm64e-ios ]
+install-name: '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'
+current-version: 3000
+compatibility-version: 150
+exports:
+  - targets: [ arm64-ios, arm64e-ios ]
+    symbols:
+      - _CFRelease
+      - _CFStringCreateWithCString
+      - _CFUserNotificationDisplayNotice
+...

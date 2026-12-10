@@ -34,6 +34,19 @@ final class GuestFiles {
         shallowFramebuffer(root);
     }
 
+    static boolean needsDaemonUpdate(Context c, File root) {
+        if (!ContainerBridge.hasDirectLaunchDaemon(c)) return false;
+        byte[] bytes = readApkAsset(c, "assets/daemon/ipabox-daemon");
+        if (bytes == null) return false;
+        File target = new File(root, "usr/libexec/idroid-installd");
+        if (!target.isFile() || target.length() != bytes.length) return true;
+        try {
+            return !Arrays.equals(bytes, readAll(target));
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
     private static boolean installDaemon(Context c, File root) {
         File libexec = new File(root, "usr/libexec");
         if (ContainerBridge.hasDirectLaunchDaemon(c)) {

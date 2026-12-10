@@ -44,11 +44,12 @@ final class Kernel {
 
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
-        if (process != null && process.isAlive()) {
+        boolean daemonUpdateNeeded = GuestFiles.needsDaemonUpdate(c, new File(home(c), "root"));
+        if (!daemonUpdateNeeded && process != null && process.isAlive()) {
             if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
             return State.RUNNING;
         }
-        if (panelAnswers()) {
+        if (!daemonUpdateNeeded && panelAnswers()) {
             if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
             return State.RUNNING;
         }
