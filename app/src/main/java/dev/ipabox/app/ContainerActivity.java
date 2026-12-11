@@ -53,13 +53,10 @@ public final class ContainerActivity extends Activity {
 
     private PanelLink link;
     private AudioLink sound;
-    private VolumeLink volume;
+    private HapticLink haptics;
     private CameraLink camera;
     private android.media.AudioManager audio;
-    private int maxVolume = 1;
-    private float guestVolume = -1f;
-    private float sentVolume = -1f;
-    private volatile long guestAt;
+    private boolean ringerRegistered;
     private Thread bootWatch;
     private PanelView panel;
     private HomeReady homeReady;
@@ -127,9 +124,6 @@ public final class ContainerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
 
         audio = getSystemService(android.media.AudioManager.class);
-        if (audio != null) {
-            maxVolume = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
-        }
 
         panel = new PanelView(this);
         link = new PanelLink(panel, this);
@@ -430,11 +424,17 @@ public final class ContainerActivity extends Activity {
             }
             if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
         }, "boot").start();
-        volume = new VolumeLink(new java.io.File(getFilesDir(), "volume.sock").getPath(), this::onGuestVolume);
-        volume.start();
+        haptics = HapticLink.open(this);
+        VolumeSync.setForeground(this, true);
+        android.content.IntentFilter ringerFilter = new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(ringerMode, ringerFilter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(ringerMode, ringerFilter);
+        }
+        ringerRegistered = true;
         if (audio != null) {
-            audio.registerAudioDeviceCallback(deviceCallback, volumeHandler);
-            volumeHandler.postDelayed(volumePoll, 1000L);
+            startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
         }
         try {
             camera = new CameraLink(this);
@@ -442,6 +442,15 @@ public final class ContainerActivity extends Activity {
             Log.w("IpaBoxCamera", "Cannot serve camera", e);
         }
     }
+
+    private final android.content.BroadcastReceiver ringerMode = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (audio != null && link != null) {
+                link.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
+            }
+        }
+    };
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
@@ -468,45 +477,6 @@ public final class ContainerActivity extends Activity {
         bootWatch.start();
     }
 
-    private final Handler volumeHandler = new Handler(Looper.getMainLooper());
-    private final Runnable volumePoll = new Runnable() {
-        @Override
-        public void run() {
-            if (!activityStarted || audio == null) return;
-            float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
-            boolean landing = SystemClock.uptimeMillis() - guestAt < 1500L;
-            if (!landing && (sentVolume < 0f || Math.abs(v - sentVolume) > 0.5f / maxVolume)) {
-                sentVolume = v;
-                VolumeLink l = volume;
-                if (l != null) l.set(v);
-            }
-            volumeHandler.postDelayed(this, 1000L);
-        }
-    };
-
-    private final android.media.AudioDeviceCallback deviceCallback = new android.media.AudioDeviceCallback() {
-        @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added) { applyGuestVolume(); }
-        @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removed) { applyGuestVolume(); }
-    };
-
-    private void onGuestVolume(float v) {
-        guestVolume = v;
-        guestAt = SystemClock.uptimeMillis();
-        sentVolume = v;
-        applyGuestVolume();
-    }
-
-    private void applyGuestVolume() {
-        float v = guestVolume;
-        if (v < 0f || audio == null) return;
-        int step = Math.round(v * maxVolume);
-        if (step < 0) step = 0;
-        if (step > maxVolume) step = maxVolume;
-        if (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) != step) {
-            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, step, 0);
-        }
-    }
-
     @Override
     protected void onStop() {
         activityStarted = false;
@@ -515,12 +485,15 @@ public final class ContainerActivity extends Activity {
             bootWatch.interrupt();
             bootWatch = null;
         }
-        volumeHandler.removeCallbacks(volumePoll);
-        if (audio != null) audio.unregisterAudioDeviceCallback(deviceCallback);
-        if (volume != null) {
-            volume.stop();
-            volume = null;
+        if (haptics != null) {
+            haptics.close();
+            haptics = null;
         }
+        if (ringerRegistered) {
+            try { unregisterReceiver(ringerMode); } catch (IllegalArgumentException ignored) { }
+            ringerRegistered = false;
+        }
+        VolumeSync.setForeground(this, false);
         fpsHandler.removeCallbacks(fpsTick);
         fpsHandler.removeCallbacks(pollLaunchResult);
         fpsHandler.removeCallbacks(pollForegroundState);

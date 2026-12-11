@@ -79,8 +79,10 @@ final class LogShare {
         File[] files = home.listFiles();
         if (files == null) return s.append("  (cannot list)\n").toString();
         Arrays.sort(files);
+        SimpleDateFormat time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
         for (File f : files)
-            s.append("  ").append(f.getName()).append(f.isDirectory() ? "/" : "  " + f.length() + " bytes").append('\n');
+            s.append("  ").append(f.getName()).append(f.isDirectory() ? "/"
+                    : "  " + f.length() + " bytes  " + time.format(new Date(f.lastModified()))).append('\n');
         return s.toString();
     }
 

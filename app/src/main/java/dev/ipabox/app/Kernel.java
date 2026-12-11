@@ -186,6 +186,7 @@ final class Kernel {
 
     static synchronized void shutdown() {
         ContainerKeepAliveService.stopRunningInstance();
+        VolumeSync.stop();
         ContainerActivity.clearLastActiveBundle();
         killAll();
         process = null;

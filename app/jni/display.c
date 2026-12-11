@@ -366,8 +366,15 @@ static void serve(int fd) {
       for (int i = 0; slot < 0 && i < kBuffers; ++i)
         if (!g_buffers[i].buffer) slot = i;
       if (slot < 0) slot = (int)(id % kBuffers);
-      if (g_buffers[slot].buffer) AHardwareBuffer_release(g_buffers[slot].buffer);
-      g_buffers[slot] = (struct Buffer){id, buffer, p.c, p.d};
+      if (g_buffers[slot].buffer && g_buffers[slot].id == id) {
+        // Keep the held handle when the host resends an already-known buffer id so SurfaceFlinger's
+        // layer buffer cache does not lose the id ("invalid buffer id").
+        AHardwareBuffer_release(buffer);
+        g_buffers[slot].width = p.c, g_buffers[slot].height = p.d;
+      } else {
+        if (g_buffers[slot].buffer) AHardwareBuffer_release(g_buffers[slot].buffer);
+        g_buffers[slot] = (struct Buffer){id, buffer, p.c, p.d};
+      }
       pthread_mutex_unlock(&g_lock);
     } else if (p.magic == kDisplayFrame) {
       if (descriptors != ((p.d & kDisplayAcquireFence) != 0)) {

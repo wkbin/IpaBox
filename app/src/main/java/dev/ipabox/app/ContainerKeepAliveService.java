@@ -107,6 +107,7 @@ public final class ContainerKeepAliveService extends Service {
         if (ACTION_STOP.equals(action)) {
             handler.removeCallbacks(healthCheck);
             instance = null;
+            VolumeSync.stop();
             final Context appCtx = getApplicationContext();
             new Thread(() -> Kernel.shutdown(appCtx), "keepalive-stop").start();
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -115,6 +116,7 @@ public final class ContainerKeepAliveService extends Service {
         }
         instance = this;
         startedAtMs = SystemClock.uptimeMillis();
+        VolumeSync.attachBackground(getApplicationContext());
         startForeground(NOTIFICATION_ID, notification());
         handler.removeCallbacks(healthCheck);
         handler.postDelayed(healthCheck, HEALTH_CHECK_INTERVAL_MS);
@@ -159,7 +161,10 @@ public final class ContainerKeepAliveService extends Service {
     public void onDestroy() {
         handler.removeCallbacks(healthCheck);
         watchdogExecutor.shutdownNow();
-        if (instance == this) instance = null;
+        if (instance == this) {
+            instance = null;
+            VolumeSync.stop();
+        }
         super.onDestroy();
     }
 

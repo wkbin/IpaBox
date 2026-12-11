@@ -5,27 +5,35 @@ package dev.ipabox.app;
 import android.content.Context;
 import android.util.Log;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
 /**
- * Fetches required iOS runtime members from Apple's CDN via HTTP byte ranges.
+ * Fetches required iOS runtime members from Apple's CDN via parallel HTTP byte ranges.
  */
 final class FirmwareDownload {
     private static final String TAG = "IpaBox";
@@ -53,9 +61,12 @@ final class FirmwareDownload {
 
     static final Status status = new Status();
 
+    private static final int CONNECTIONS = 6;
+    private static final long CHUNK = 32L << 20;
+
     private final Context context;
     private volatile boolean stopped;
-    private volatile HttpURLConnection current;
+    private final Set<HttpURLConnection> connections = Collections.synchronizedSet(new HashSet<>());
     private String etag;
 
     FirmwareDownload(Context c) {
@@ -74,6 +85,46 @@ final class FirmwareDownload {
         return new File(file(c, member).getPath() + ".part");
     }
 
+    private static File chunks(Context c, String member) {
+        return new File(file(c, member).getPath() + ".part.chunks");
+    }
+
+    private static long chunkSize(long size, int i) {
+        return Math.min(size, (i + 1) * CHUNK) - i * CHUNK;
+    }
+
+    private static long[] chunksGot(Context c, String member, long size) {
+        File part = part(c, member), list = chunks(c, member);
+        long[] got = new long[(int) ((size + CHUNK - 1) / CHUNK)];
+        if (!part.exists()) return got;
+        if (!list.exists()) {
+            long have = part.length();
+            if (have > size) return got;
+            for (int i = 0; i < got.length; i++) got[i] = Math.max(0, Math.min(chunkSize(size, i), have - i * CHUNK));
+            return got;
+        }
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(list), StandardCharsets.US_ASCII))) {
+            for (String line; (line = r.readLine()) != null; ) {
+                try {
+                    int plus = line.indexOf('+');
+                    int i = Integer.parseInt((plus < 0 ? line : line.substring(0, plus)).trim());
+                    if (i < 0 || i >= got.length) continue;
+                    long n = plus < 0 ? chunkSize(size, i) : Long.parseLong(line.substring(plus + 1).trim());
+                    if (n >= 0 && n <= chunkSize(size, i)) got[i] = Math.max(got[i], n);
+                } catch (NumberFormatException ignored) { }
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "cannot read " + list, e);
+        }
+        return got;
+    }
+
+    private static long bytes(long[] got) {
+        long n = 0;
+        for (long g : got) n += g;
+        return n;
+    }
+
     static boolean downloaded(Context c) {
         for (String m : MEMBERS) if (!file(c, m).exists()) return false;
         return true;
@@ -81,7 +132,10 @@ final class FirmwareDownload {
 
     static long have(Context c) {
         long n = 0;
-        for (String m : MEMBERS) n += file(c, m).exists() ? sizeOf(m) : part(c, m).length();
+        for (String m : MEMBERS) {
+            long size = sizeOf(m);
+            n += file(c, m).exists() ? size : bytes(chunksGot(c, m, size));
+        }
         return n;
     }
 
@@ -89,6 +143,7 @@ final class FirmwareDownload {
         for (String m : MEMBERS) {
             file(c, m).delete();
             part(c, m).delete();
+            chunks(c, m).delete();
         }
         status.phase = Phase.IDLE;
         status.done = 0;
@@ -101,8 +156,19 @@ final class FirmwareDownload {
 
     void stop() {
         stopped = true;
-        HttpURLConnection c = current;
-        if (c != null) c.disconnect();
+        disconnectAll();
+    }
+
+    private void disconnectAll() {
+        HttpURLConnection[] open;
+        synchronized (connections) {
+            open = connections.toArray(new HttpURLConnection[0]);
+        }
+        for (HttpURLConnection c : open) c.disconnect();
+    }
+
+    private static synchronized void addDone(long n) {
+        status.done += n;
     }
 
     private static final class Stopped extends IOException { }
@@ -124,6 +190,7 @@ final class FirmwareDownload {
         int wait = 2;
         while (true) {
             status.phase = Phase.CONNECTING;
+            status.done = have(context);
             try {
                 dir(context).mkdirs();
                 List<Member> plan = plan();
@@ -246,50 +313,147 @@ final class FirmwareDownload {
     }
 
     private void fetch(Member m) throws IOException {
-        File part = part(context, m.name), whole = file(context, m.name);
-        long have = part.length();
-        if (have > m.compressedSize) { part.delete(); have = 0; }
+        File part = part(context, m.name), whole = file(context, m.name), list = chunks(context, m.name);
+        long size = m.compressedSize;
+        long[] got = chunksGot(context, m.name, size);
+        long have = bytes(got);
+        if (have == 0) {
+            part.delete();
+            list.delete();
+        }
         long free = Setup.freeStorage(context);
-        if (!new File(Kernel.home(context), "setup-ignore-space").exists() && free < m.compressedSize - have + (256L << 20))
+        if (!new File(Kernel.home(context), "setup-ignore-space").exists() && free < size - have + (256L << 20))
             throw new Failed("not enough free storage", true);
-        if (have < m.compressedSize) {
-            HttpURLConnection c = open(m.data + have, m.data + m.compressedSize - 1);
+        if (have < size) {
+            List<Integer> todo = new ArrayList<>();
+            for (int i = 0; i < got.length; i++) if (got[i] < chunkSize(size, i)) todo.add(i);
             status.phase = Phase.DOWNLOADING;
-            byte[] buf = new byte[1 << 20];
-            long sampleAt = System.nanoTime(), sampleDone = status.done;
-            try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(part, true)) {
-                for (int n; have < m.compressedSize && (n = in.read(buf, 0, (int) Math.min(buf.length, m.compressedSize - have))) > 0; ) {
-                    if (stopped) throw new Stopped();
-                    out.write(buf, 0, n);
-                    have += n;
-                    status.done += n;
-                    long now = System.nanoTime();
-                    if (now - sampleAt >= 1_000_000_000L) {
-                        double rate = (status.done - sampleDone) * 1e9 / (now - sampleAt);
-                        status.speed = status.speed == 0 ? rate : 0.8 * status.speed + 0.2 * rate;
-                        sampleAt = now;
-                        sampleDone = status.done;
-                    }
+            try (RandomAccessFile file = new RandomAccessFile(part, "rw");
+                 FileOutputStream log = new FileOutputStream(list, true)) {
+                if (list.length() == 0) {
+                    StringBuilder b = new StringBuilder();
+                    for (int i = 0; i < got.length; i++)
+                        if (got[i] == chunkSize(size, i)) b.append(i).append('\n');
+                        else if (got[i] > 0) b.append(i).append('+').append(got[i]).append('\n');
+                    log.write(b.toString().getBytes(StandardCharsets.US_ASCII));
+                    log.getFD().sync();
                 }
-            } finally {
-                current = null;
-                c.disconnect();
+                if (file.length() != size) file.setLength(size);
+                download(m, file.getChannel(), log, todo, got);
             }
-            if (stopped) throw new Stopped();
-            if (have < m.compressedSize) throw new IOException("the connection ended early");
         }
         status.phase = Phase.VERIFYING;
         if (m.method == 8) {
             byte[] data = inflate(readAll(part), m.size);
-            if (crc(data) != m.crc) { part.delete(); throw new Failed(m.name + ": wrong checksum", false); }
+            if (crc(data) != m.crc) {
+                part.delete();
+                list.delete();
+                throw new Failed(m.name + ": wrong checksum", false);
+            }
             try (OutputStream out = new FileOutputStream(part)) { out.write(data); }
         } else if (crc(part) != m.crc) {
-            status.done -= part.length();
+            addDone(-part.length());
             part.delete();
+            list.delete();
             throw new IOException(m.name + ": wrong checksum, retrying");
         }
         if (!part.renameTo(whole)) throw new Failed("cannot rename " + part, false);
+        list.delete();
         Log.i(TAG, "firmware: " + m.name + " downloaded");
+    }
+
+    private void download(Member m, FileChannel out, FileOutputStream log, List<Integer> todo, long[] got)
+            throws IOException {
+        AtomicInteger next = new AtomicInteger();
+        AtomicReference<IOException> failure = new AtomicReference<>();
+        int n = Math.min(CONNECTIONS, todo.size());
+        Thread[] workers = new Thread[n];
+        for (int w = 0; w < n; w++) {
+            workers[w] = new Thread(() -> {
+                byte[] buf = new byte[1 << 20];
+                try {
+                    for (int k; (k = next.getAndIncrement()) < todo.size(); ) {
+                        if (stopped) throw new Stopped();
+                        if (failure.get() != null) return;
+                        int i = todo.get(k);
+                        for (int attempt = 1; ; attempt++) {
+                            try {
+                                fetchChunk(m, i, got, out, log, buf, failure);
+                                break;
+                            } catch (Stopped | Failed e) {
+                                throw e;
+                            } catch (IOException e) {
+                                if (attempt == 3 || failure.get() != null) throw e;
+                                Log.w(TAG, "firmware chunk " + i + " of " + m.name + ": " + e + "; again");
+                                try {
+                                    Thread.sleep(1000L * attempt);
+                                } catch (InterruptedException x) {
+                                    throw new Stopped();
+                                }
+                            }
+                        }
+                    }
+                } catch (IOException e) {
+                    if (failure.compareAndSet(null, e)) disconnectAll();
+                } catch (RuntimeException e) {
+                    if (failure.compareAndSet(null, new IOException(e))) disconnectAll();
+                }
+            }, "IpaBox-firmware-" + w);
+            workers[w].start();
+        }
+        long sampleAt = System.nanoTime(), sampleDone = status.done;
+        for (Thread t : workers) {
+            while (t.isAlive()) {
+                try {
+                    t.join(1000);
+                } catch (InterruptedException e) {
+                    stop();
+                }
+                long now = System.nanoTime();
+                if (now - sampleAt >= 1_000_000_000L) {
+                    double rate = (status.done - sampleDone) * 1e9 / (now - sampleAt);
+                    status.speed = status.speed == 0 ? rate : 0.8 * status.speed + 0.2 * rate;
+                    sampleAt = now;
+                    sampleDone = status.done;
+                }
+            }
+        }
+        if (stopped) throw new Stopped();
+        IOException e = failure.get();
+        if (e != null) throw e;
+    }
+
+    private void fetchChunk(Member m, int i, long[] got, FileChannel out, FileOutputStream log, byte[] buf,
+                            AtomicReference<IOException> failure) throws IOException {
+        long start = got[i];
+        long from = i * CHUNK, to = Math.min(m.compressedSize, from + CHUNK), at = from + start;
+        try {
+            HttpURLConnection c = open(m.data + at, m.data + to - 1);
+            try (InputStream in = c.getInputStream()) {
+                for (int n; at < to && (n = in.read(buf, 0, (int) Math.min(buf.length, to - at))) > 0; ) {
+                    if (stopped) throw new Stopped();
+                    if (failure.get() != null) return;
+                    ByteBuffer b = ByteBuffer.wrap(buf, 0, n);
+                    while (b.hasRemaining()) at += out.write(b, at);
+                    addDone(n);
+                }
+            } finally {
+                connections.remove(c);
+                c.disconnect();
+            }
+            if (stopped) throw new Stopped();
+            if (failure.get() == null && at < to) throw new IOException("the connection ended early");
+        } finally {
+            got[i] = at - from;
+            if (at > from + start) {
+                out.force(false);
+                String line = at == to ? i + "\n" : i + "+" + (at - from) + "\n";
+                synchronized (log) {
+                    log.write(line.getBytes(StandardCharsets.US_ASCII));
+                    log.getFD().sync();
+                }
+            }
+        }
     }
 
     private long crc(File f) throws IOException {
@@ -345,22 +509,37 @@ final class FirmwareDownload {
     private byte[] get(long from, int count) throws IOException {
         HttpURLConnection c = from < 0 ? open(-count, -1) : open(from, from + count - 1);
         try (InputStream in = c.getInputStream()) { return readAll(in); }
-        finally { current = null; c.disconnect(); }
+        finally {
+            connections.remove(c);
+            c.disconnect();
+        }
     }
 
     private HttpURLConnection open(long from, long to) throws IOException {
         if (stopped) throw new Stopped();
         HttpURLConnection c = (HttpURLConnection) new URL(URL_IPSW).openConnection();
-        current = c;
+        connections.add(c);
+        if (stopped) {
+            connections.remove(c);
+            c.disconnect();
+            throw new Stopped();
+        }
         c.setConnectTimeout(20000);
         c.setReadTimeout(30000);
         c.setRequestProperty("Accept-Encoding", "identity");
         c.setRequestProperty("Range", from < 0 ? "bytes=" + from : "bytes=" + from + "-" + to);
         if (etag != null) c.setRequestProperty("If-Range", etag);
-        int code = c.getResponseCode();
+        int code;
+        try {
+            code = c.getResponseCode();
+        } catch (IOException e) {
+            connections.remove(c);
+            c.disconnect();
+            throw e;
+        }
         if (code != 206) {
             c.disconnect();
-            current = null;
+            connections.remove(c);
             if (code == 200) throw new Failed("firmware changed on server", false);
             if (code == 404 || code == 410) throw new Failed("firmware unavailable (" + code + ")", false);
             throw new IOException("HTTP " + code);

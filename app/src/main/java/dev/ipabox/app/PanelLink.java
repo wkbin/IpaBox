@@ -45,6 +45,7 @@ final class PanelLink {
     private int port = PORT;
     private volatile Socket socket;
     private long touchTime;
+    private volatile boolean ringer = true;
     private Thread reader, writer;
 
     PanelLink(Listener listener, android.content.Context context) {
@@ -112,6 +113,16 @@ final class PanelLink {
         send(packet(KEY).putInt(0x0C).putInt(usage).putInt(down ? 1 : 0).putInt(0));
     }
 
+    /** The ring/silent switch's position: at ring, or at silent. Each new server is told it. */
+    void ringer(boolean ring) {
+        ringer = ring;
+        sendRinger();
+    }
+
+    private void sendRinger() {
+        send(packet(KEY).putInt(0x0B).putInt(0x2E).putInt(ringer ? 1 : 0).putInt(0));
+    }
+
     private static ByteBuffer packet(int magic) {
         return ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(magic);
     }
@@ -136,6 +147,7 @@ final class PanelLink {
                     socket = s;
                 }
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
+                sendRinger();
                 listener.onConnection(this, true);
                 notified = true;
                 DataInputStream in = new DataInputStream(s.getInputStream());

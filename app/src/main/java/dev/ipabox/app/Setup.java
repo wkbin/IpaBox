@@ -170,8 +170,12 @@ final class Setup {
             v = Settings.Global.getString(c.getContentResolver(), flag);
         } catch (RuntimeException ignored) { }
         if (v == null || v.isEmpty()) v = property("persist.sys.fflag.override." + flag);
-        if ("false".equalsIgnoreCase(v)) return Phantom.OFF;
+        if (!flagOn(v)) return Phantom.OFF;
         return prefs(c).getBoolean(PHANTOM_ADB, false) ? Phantom.ADB : Phantom.ON;
+    }
+
+    private static boolean flagOn(String v) {
+        return v == null || v.isEmpty() || !("false".equalsIgnoreCase(v) || "0".equals(v));
     }
 
     static void phantomLiftedWithAdb(Context c) {

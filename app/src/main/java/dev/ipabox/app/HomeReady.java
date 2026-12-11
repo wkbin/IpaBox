@@ -26,6 +26,13 @@ final class HomeReady {
         return new File(dir(c), NAME).exists();
     }
 
+    /** Has the Home Screen of the system that runs been up for {@code ms}? */
+    static boolean isSince(Context c, long ms) {
+        long at = new File(dir(c), NAME).lastModified();
+        long age = System.currentTimeMillis() - at;
+        return at != 0 && (age >= ms || age < 0);
+    }
+
     private final File dir;
     private final PanelView panel;
     private final Runnable onReadyCallback;

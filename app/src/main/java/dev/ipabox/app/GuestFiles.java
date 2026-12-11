@@ -126,10 +126,17 @@ final class GuestFiles {
                 return true;
             }
         }
-        if (!new File(root, "usr/libexec/idroid-dns").exists()) {
-            try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-                if (apk.getEntry("assets/daemons/idroid-dns") != null) return true;
-            } catch (IOException ignored) { }
+        byte[] dnsBin = readApkAsset(c, "assets/daemons/idroid-dns");
+        if (dnsBin != null) {
+            File targetDns = new File(root, "usr/libexec/idroid-dns");
+            try {
+                if (!targetDns.isFile() || targetDns.length() != dnsBin.length
+                        || !Arrays.equals(dnsBin, readAll(targetDns))) {
+                    return true;
+                }
+            } catch (IOException e) {
+                return true;
+            }
         }
         if (!new File(root, "System/Library/MediaCapture/ISP.mediacapture").isFile()) {
             try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
