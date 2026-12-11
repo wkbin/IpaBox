@@ -17,7 +17,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.Enumeration;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -35,13 +34,7 @@ final class ContainerBridge {
         if (cachedHasDaemon != null) return cachedHasDaemon;
         boolean found = false;
         try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-            for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
-                ZipEntry e = all.nextElement();
-                if ("assets/daemon/ipabox-daemon".equals(e.getName())) {
-                    found = true;
-                    break;
-                }
-            }
+            found = apk.getEntry("assets/daemon/ipabox-daemon") != null;
         } catch (IOException ignored) { }
         cachedHasDaemon = found;
         return found;

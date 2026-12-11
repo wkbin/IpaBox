@@ -127,6 +127,11 @@ class LauncherActivity : ComponentActivity() {
             finish()
             return
         }
+        if (savedInstanceState == null && intent?.action == HomeShortcuts.ACTION_LAUNCH_APP) {
+            handleShortcutLaunch(intent)
+            finish()
+            return
+        }
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
@@ -166,23 +171,25 @@ class LauncherActivity : ComponentActivity() {
             }
             pendingOtaUrl.value = raw ?: ""
         } else if (HomeShortcuts.ACTION_LAUNCH_APP == action) {
-            val bundleId = incoming.getStringExtra(ContainerActivity.EXTRA_BUNDLE_ID)
-            val appName = incoming.getStringExtra(ContainerActivity.EXTRA_APP_NAME)
-            setIntent(Intent())
-            if (Setup.needed(this)) {
-                startActivity(Intent(this, SetupActivity::class.java))
+            handleShortcutLaunch(incoming)
+        }
+    }
+
+    private fun handleShortcutLaunch(incoming: Intent) {
+        val bundleId = incoming.getStringExtra(ContainerActivity.EXTRA_BUNDLE_ID)
+        val appName = incoming.getStringExtra(ContainerActivity.EXTRA_APP_NAME)
+        setIntent(Intent())
+        if (Setup.needed(this)) {
+            startActivity(Intent(this, SetupActivity::class.java))
+            return
+        }
+        if (!bundleId.isNullOrEmpty()) {
+            if (!AppRegistry.isInstalled(this, bundleId)) {
+                HomeShortcuts.removeForApp(this, bundleId)
+                Toast.makeText(this, R.string.shortcut_app_uninstalled, Toast.LENGTH_LONG).show()
                 return
             }
-            if (!bundleId.isNullOrEmpty()) {
-                val installed = AppRegistry.scanUserApps(this).any { it.bundleId == bundleId } ||
-                    AppRegistry.scanSystemApps(this).any { it.bundleId == bundleId }
-                if (!installed) {
-                    HomeShortcuts.removeForApp(this, bundleId)
-                    Toast.makeText(this, R.string.shortcut_app_uninstalled, Toast.LENGTH_LONG).show()
-                    return
-                }
-                launchIosApp(this, bundleId, appName ?: bundleId)
-            }
+            launchIosApp(this, bundleId, appName ?: bundleId)
         }
     }
 
@@ -342,15 +349,14 @@ private fun LauncherScreen(
     var availableUpdate by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
     var userStoppedThisSession by remember { mutableStateOf(false) }
     var prewarmAttempted by remember { mutableStateOf(false) }
+    var lastShortcutSig by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(state.loaded, state.setupNeeded, state.running) {
-        if (state.loaded && !state.setupNeeded && !state.running && !userStoppedThisSession && !prewarmAttempted &&
-            ContainerSettings.isAutoPrewarmEnabled(appContext)
-        ) {
+    LaunchedEffect(Unit) {
+        if (!prewarmAttempted && ContainerSettings.isAutoPrewarmEnabled(appContext)) {
             prewarmAttempted = true
-            delay(300)
             val booted = withContext(Dispatchers.IO) {
-                if (Kernel.isRunning()) true else Kernel.boot(appContext) == Kernel.State.RUNNING
+                if (Setup.needed(appContext) || Kernel.isRunning()) false
+                else Kernel.boot(appContext) == Kernel.State.RUNNING
             }
             if (booted) onTriggerRefresh()
         }
@@ -406,14 +412,20 @@ private fun LauncherScreen(
     }
 
     LaunchedEffect(resumeCount, refreshTick) {
-        val next = withContext(Dispatchers.IO) {
+        val prevSig = lastShortcutSig
+        val result = withContext(Dispatchers.IO) {
             val setupNeeded = Setup.needed(appContext)
             val running = !setupNeeded && Kernel.isRunning()
             val gpu = ContainerSettings.isGpuEnabled(appContext)
             val showSystemTools = ContainerSettings.isShowSystemToolsEnabled(appContext)
             val userApps = if (setupNeeded) emptyList() else AppRegistry.scanUserApps(appContext)
             val systemApps = if (setupNeeded || !showSystemTools) emptyList() else AppRegistry.scanSystemApps(appContext)
-            if (!setupNeeded) {
+            val sig = if (setupNeeded) {
+                null
+            } else {
+                (userApps + systemApps).joinToString("|") { "${it.bundleId}=${it.displayName}" }
+            }
+            if (!setupNeeded && sig != prevSig) {
                 HomeShortcuts.syncShortcuts(appContext, userApps, systemApps)
             }
             LauncherSnapshot(
@@ -424,9 +436,10 @@ private fun LauncherScreen(
                 showSystemTools = showSystemTools,
                 userApps = userApps,
                 systemApps = systemApps,
-            )
+            ) to sig
         }
-        state = next
+        lastShortcutSig = result.second
+        state = result.first
     }
 
     val pickIpaLauncher = rememberLauncherForActivityResult(

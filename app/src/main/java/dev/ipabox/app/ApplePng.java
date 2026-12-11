@@ -26,7 +26,37 @@ public final class ApplePng {
 
     private ApplePng() { }
 
-    public static byte[] normalize(File f) throws IOException {
+    static final class DecodedPixels {
+        final int width;
+        final int height;
+        final int[] argb;
+
+        DecodedPixels(int width, int height, int[] argb) {
+            this.width = width;
+            this.height = height;
+            this.argb = argb;
+        }
+    }
+
+    private static final class ParsedCgbi {
+        final byte[] ihdr;
+        final int width;
+        final int height;
+        final int colorType;
+        final int bpp;
+        final byte[] raw;
+
+        ParsedCgbi(byte[] ihdr, int width, int height, int colorType, int bpp, byte[] raw) {
+            this.ihdr = ihdr;
+            this.width = width;
+            this.height = height;
+            this.colorType = colorType;
+            this.bpp = bpp;
+            this.raw = raw;
+        }
+    }
+
+    static byte[] readBytes(File f) throws IOException {
         long len = f.length();
         if (len <= 0 || len > (16L << 20)) throw new IOException("Unsupported PNG size: " + f);
         byte[] data = new byte[(int) len];
@@ -39,71 +69,85 @@ public final class ApplePng {
             }
             if (off != data.length) throw new IOException("Short read: " + f);
         }
-        return normalize(data);
+        return data;
     }
 
-    public static byte[] normalize(byte[] src) {
-        if (src == null || src.length < 24 || !hasPngSig(src)) return src;
+    public static byte[] normalize(File f) throws IOException {
+        return normalize(readBytes(f));
+    }
 
-        boolean seenCgbi = false;
-        byte[] ihdr = null;
-        ByteArrayOutputStream idat = new ByteArrayOutputStream();
+    static DecodedPixels decodeCgbi(byte[] src) {
+        ParsedCgbi parsed = parseAndInflateCgbi(src);
+        if (parsed == null) return null;
 
-        int pos = 8;
-        while (pos + 12 <= src.length) {
-            int len = readIntBE(src, pos);
-            if (len < 0 || pos + 12L + len > src.length) return src;
-            String type = new String(src, pos + 4, 4, StandardCharsets.US_ASCII);
-            int dataStart = pos + 8;
-
-            if ("CgBI".equals(type)) {
-                seenCgbi = true;
-            } else if ("IHDR".equals(type)) {
-                if (len != 13) return src;
-                ihdr = new byte[13];
-                System.arraycopy(src, dataStart, ihdr, 0, 13);
-            } else if ("IDAT".equals(type)) {
-                idat.write(src, dataStart, len);
-            } else if ("IEND".equals(type)) {
-                break;
-            }
-            pos += 12 + len;
-        }
-
-        if (!seenCgbi || ihdr == null || idat.size() == 0) return src;
-
-        int width = readIntBE(ihdr, 0);
-        int height = readIntBE(ihdr, 4);
-        int bitDepth = ihdr[8] & 0xFF;
-        int colorType = ihdr[9] & 0xFF;
-        int compression = ihdr[10] & 0xFF;
-        int filter = ihdr[11] & 0xFF;
-        int interlace = ihdr[12] & 0xFF;
-
-        if (width <= 0 || height <= 0 || width > MAX_DIM || height > MAX_DIM
-                || bitDepth != 8 || (colorType != 2 && colorType != 6)
-                || compression != 0 || filter != 0 || interlace != 0) {
-            return src;
-        }
-
-        int bpp = colorType == 6 ? 4 : 3;
-        long rowStride = 1L + (long) width * bpp;
-        long expectedLong = (long) height * rowStride;
-        if (expectedLong > MAX_RAW_BYTES) return src;
-        int expected = (int) expectedLong;
-
-        byte[] raw = inflateRaw(idat.toByteArray(), expected);
-        if (raw == null) return src;
-
+        int width = parsed.width;
+        int height = parsed.height;
+        int colorType = parsed.colorType;
+        int bpp = parsed.bpp;
         int rowBytes = width * bpp;
         byte[] prevRaw = new byte[rowBytes];
         byte[] curRaw = new byte[rowBytes];
-        byte[] outRaw = new byte[expected];
+        int[] argb = new int[width * height];
 
         for (int y = 0; y < height; y++) {
             int inRow = y * (1 + rowBytes);
-            int fType = raw[inRow] & 0xFF;
-            if (!unfilterRow(fType, raw, inRow + 1, prevRaw, curRaw, bpp, rowBytes)) {
+            int fType = parsed.raw[inRow] & 0xFF;
+            if (!unfilterRow(fType, parsed.raw, inRow + 1, prevRaw, curRaw, bpp, rowBytes)) {
+                return null;
+            }
+
+            int rowOut = y * width;
+            if (colorType == 6) {
+                for (int i = 0, x = 0; i < rowBytes; i += 4, x++) {
+                    int b = curRaw[i] & 0xFF;
+                    int g = curRaw[i + 1] & 0xFF;
+                    int r = curRaw[i + 2] & 0xFF;
+                    int a = curRaw[i + 3] & 0xFF;
+                    if (a == 0) {
+                        r = 0;
+                        g = 0;
+                        b = 0;
+                    } else if (a < 255) {
+                        int half = a >>> 1;
+                        r = clamp255((r * 255 + half) / a);
+                        g = clamp255((g * 255 + half) / a);
+                        b = clamp255((b * 255 + half) / a);
+                    }
+                    argb[rowOut + x] = (a << 24) | (r << 16) | (g << 8) | b;
+                }
+            } else {
+                for (int i = 0, x = 0; i < rowBytes; i += 3, x++) {
+                    int b = curRaw[i] & 0xFF;
+                    int g = curRaw[i + 1] & 0xFF;
+                    int r = curRaw[i + 2] & 0xFF;
+                    argb[rowOut + x] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                }
+            }
+
+            byte[] tmp = prevRaw;
+            prevRaw = curRaw;
+            curRaw = tmp;
+        }
+        return new DecodedPixels(width, height, argb);
+    }
+
+    public static byte[] normalize(byte[] src) {
+        ParsedCgbi parsed = parseAndInflateCgbi(src);
+        if (parsed == null) return src;
+
+        int width = parsed.width;
+        int height = parsed.height;
+        int colorType = parsed.colorType;
+        int bpp = parsed.bpp;
+        int rowBytes = width * bpp;
+        byte[] prevRaw = new byte[rowBytes];
+        byte[] curRaw = new byte[rowBytes];
+        byte[] outRaw = new byte[parsed.raw.length];
+
+        for (int y = 0; y < height; y++) {
+            int inRow = y * (1 + rowBytes);
+            int fType = parsed.raw[inRow] & 0xFF;
+            if (!unfilterRow(fType, parsed.raw, inRow + 1, prevRaw, curRaw, bpp, rowBytes)) {
                 return src;
             }
 
@@ -147,13 +191,68 @@ public final class ApplePng {
         ByteArrayOutputStream out = new ByteArrayOutputStream(64 + compressed.length);
         try {
             out.write(PNG_SIG);
-            writeChunk(out, "IHDR", ihdr);
+            writeChunk(out, "IHDR", parsed.ihdr);
             writeChunk(out, "IDAT", compressed);
             writeChunk(out, "IEND", new byte[0]);
         } catch (IOException ignored) {
             return src;
         }
         return out.toByteArray();
+    }
+
+    private static ParsedCgbi parseAndInflateCgbi(byte[] src) {
+        if (src == null || src.length < 24 || !hasPngSig(src)) return null;
+
+        boolean seenCgbi = false;
+        byte[] ihdr = null;
+        ByteArrayOutputStream idat = new ByteArrayOutputStream();
+
+        int pos = 8;
+        while (pos + 12 <= src.length) {
+            int len = readIntBE(src, pos);
+            if (len < 0 || pos + 12L + len > src.length) return null;
+            String type = new String(src, pos + 4, 4, StandardCharsets.US_ASCII);
+            int dataStart = pos + 8;
+
+            if ("CgBI".equals(type)) {
+                seenCgbi = true;
+            } else if ("IHDR".equals(type)) {
+                if (len != 13) return null;
+                ihdr = new byte[13];
+                System.arraycopy(src, dataStart, ihdr, 0, 13);
+            } else if ("IDAT".equals(type)) {
+                idat.write(src, dataStart, len);
+            } else if ("IEND".equals(type)) {
+                break;
+            }
+            pos += 12 + len;
+        }
+
+        if (!seenCgbi || ihdr == null || idat.size() == 0) return null;
+
+        int width = readIntBE(ihdr, 0);
+        int height = readIntBE(ihdr, 4);
+        int bitDepth = ihdr[8] & 0xFF;
+        int colorType = ihdr[9] & 0xFF;
+        int compression = ihdr[10] & 0xFF;
+        int filter = ihdr[11] & 0xFF;
+        int interlace = ihdr[12] & 0xFF;
+
+        if (width <= 0 || height <= 0 || width > MAX_DIM || height > MAX_DIM
+                || bitDepth != 8 || (colorType != 2 && colorType != 6)
+                || compression != 0 || filter != 0 || interlace != 0) {
+            return null;
+        }
+
+        int bpp = colorType == 6 ? 4 : 3;
+        long rowStride = 1L + (long) width * bpp;
+        long expectedLong = (long) height * rowStride;
+        if (expectedLong > MAX_RAW_BYTES) return null;
+        int expected = (int) expectedLong;
+
+        byte[] raw = inflateRaw(idat.toByteArray(), expected);
+        if (raw == null) return null;
+        return new ParsedCgbi(ihdr, width, height, colorType, bpp, raw);
     }
 
     private static boolean hasPngSig(byte[] b) {

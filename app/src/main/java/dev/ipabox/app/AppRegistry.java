@@ -12,15 +12,32 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Scans installed user IPA apps (MCM bundle containers) and core system apps from the container root.
  */
 final class AppRegistry {
     private static final String MCM_META = ".com.apple.mobile_container_manager.metadata.plist";
+    private static final List<String> PREFERRED_SYSTEM_APPS = Arrays.asList(
+            "com.apple.Preferences",
+            "com.apple.mobilesafari",
+            "com.apple.DocumentsApp",
+            "com.apple.mobileslideshow",
+            "com.apple.camera",
+            "com.apple.mobilenotes",
+            "com.apple.mobiletimer",
+            "com.apple.calculator",
+            "com.apple.mobilecal"
+    );
+    private static final Set<String> PREFERRED_SYSTEM_SET = new HashSet<>(PREFERRED_SYSTEM_APPS);
+    private static final Object NO_ICON = new Object();
+    private static final ConcurrentHashMap<String, Object> ICON_CACHE = new ConcurrentHashMap<>();
 
     static final class AppInfo {
         final String bundleId;
@@ -56,7 +73,7 @@ final class AppRegistry {
             if (items == null) continue;
             for (File item : items) {
                 if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
-                AppInfo info = readApp(item, containerDir, false);
+                AppInfo info = readApp(item, containerDir, false, null);
                 if (info != null) apps.add(info);
             }
         }
@@ -69,29 +86,85 @@ final class AppRegistry {
         List<AppInfo> apps = new ArrayList<>();
         File[] items = sysDir.listFiles();
         if (items == null) return apps;
-        List<String> preferred = Arrays.asList(
-                "com.apple.Preferences",
-                "com.apple.mobilesafari",
-                "com.apple.DocumentsApp",
-                "com.apple.mobileslideshow",
-                "com.apple.camera",
-                "com.apple.mobilenotes",
-                "com.apple.mobiletimer",
-                "com.apple.calculator",
-                "com.apple.mobilecal"
-        );
         for (File item : items) {
             if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
-            AppInfo info = readApp(item, item, true);
+            AppInfo info = readApp(item, item, true, PREFERRED_SYSTEM_SET);
             if (info == null) continue;
-            int idx = preferred.indexOf(info.bundleId);
-            if (idx < 0) continue;
             String friendly = systemToolLabel(c, info.bundleId, info.displayName);
             apps.add(new AppInfo(info.bundleId, friendly, info.version, info.bundleDir,
                     info.containerDir, info.icon, true));
         }
-        Collections.sort(apps, (a, b) -> Integer.compare(preferred.indexOf(a.bundleId), preferred.indexOf(b.bundleId)));
+        Collections.sort(apps, (a, b) -> Integer.compare(
+                PREFERRED_SYSTEM_APPS.indexOf(a.bundleId),
+                PREFERRED_SYSTEM_APPS.indexOf(b.bundleId)));
         return apps;
+    }
+
+    /**
+     * Checks if a bundleId is installed by reading only CFBundleIdentifier from Info.plist (no icon decoding).
+     */
+    static boolean isInstalled(Context c, String bundleId) {
+        if (bundleId == null || bundleId.isEmpty()) return false;
+        File containers = new File(Kernel.home(c), "root/private/var/containers/Bundle/Application");
+        File[] dirs = containers.listFiles();
+        if (dirs != null) {
+            for (File containerDir : dirs) {
+                if (!containerDir.isDirectory()) continue;
+                File[] items = containerDir.listFiles();
+                if (items == null) continue;
+                for (File item : items) {
+                    if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
+                    if (bundleId.equals(readBundleId(item))) return true;
+                }
+            }
+        }
+        if (!PREFERRED_SYSTEM_SET.contains(bundleId)) return false;
+        File sysDir = new File(Kernel.home(c), "root/Applications");
+        File[] sysItems = sysDir.listFiles();
+        if (sysItems != null) {
+            for (File item : sysItems) {
+                if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
+                if (bundleId.equals(readBundleId(item))) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Finds a single installed user or curated system app, decoding at most that one app's icon.
+     */
+    static AppInfo findApp(Context c, String bundleId) {
+        if (bundleId == null || bundleId.isEmpty()) return null;
+        Set<String> target = Collections.singleton(bundleId);
+        File containers = new File(Kernel.home(c), "root/private/var/containers/Bundle/Application");
+        File[] dirs = containers.listFiles();
+        if (dirs != null) {
+            for (File containerDir : dirs) {
+                if (!containerDir.isDirectory()) continue;
+                File[] items = containerDir.listFiles();
+                if (items == null) continue;
+                for (File item : items) {
+                    if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
+                    AppInfo info = readApp(item, containerDir, false, target);
+                    if (info != null) return info;
+                }
+            }
+        }
+        if (!PREFERRED_SYSTEM_SET.contains(bundleId)) return null;
+        File sysDir = new File(Kernel.home(c), "root/Applications");
+        File[] sysItems = sysDir.listFiles();
+        if (sysItems != null) {
+            for (File item : sysItems) {
+                if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
+                AppInfo info = readApp(item, item, true, target);
+                if (info != null) {
+                    String friendly = systemToolLabel(c, info.bundleId, info.displayName);
+                    return new AppInfo(info.bundleId, friendly, info.version, info.bundleDir,
+                            info.containerDir, info.icon, true);
+                }
+            }
+        }
+        return null;
     }
 
     private static String systemToolLabel(Context c, String bundleId, String fallback) {
@@ -278,20 +351,42 @@ final class AppRegistry {
         f.delete();
     }
 
-    private static AppInfo readApp(File appDir, File containerDir, boolean system) {
+    private static String readBundleId(File appDir) {
+        File plist = new File(appDir, "Info.plist");
+        if (!plist.isFile()) return null;
+        try {
+            Map<String, Object> map = BinaryPlist.parse(plist);
+            return BinaryPlist.getString(map, "CFBundleIdentifier");
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static AppInfo readApp(File appDir, File containerDir, boolean system, Set<String> allowedBundleIds) {
         File plist = new File(appDir, "Info.plist");
         if (!plist.isFile()) return null;
         try {
             Map<String, Object> map = BinaryPlist.parse(plist);
             String bundleId = BinaryPlist.getString(map, "CFBundleIdentifier");
             if (bundleId == null || bundleId.isEmpty()) return null;
+            if (allowedBundleIds != null && !allowedBundleIds.contains(bundleId)) return null;
             String displayName = BinaryPlist.getString(map, "CFBundleDisplayName");
             if (displayName == null || displayName.isEmpty()) displayName = BinaryPlist.getString(map, "CFBundleName");
             if (displayName == null || displayName.isEmpty()) displayName = stripSuffix(appDir.getName());
             String version = BinaryPlist.getString(map, "CFBundleShortVersionString");
             if (version == null || version.isEmpty()) version = BinaryPlist.getString(map, "CFBundleVersion");
             if (version == null) version = "";
-            Bitmap icon = loadIcon(appDir, BinaryPlist.getIconNames(map));
+            String cacheKey = appDir.getPath() + ":" + plist.lastModified();
+            Object cached = ICON_CACHE.get(cacheKey);
+            Bitmap icon;
+            if (cached instanceof Bitmap) {
+                icon = (Bitmap) cached;
+            } else if (cached == NO_ICON) {
+                icon = null;
+            } else {
+                icon = loadIcon(appDir, BinaryPlist.getIconNames(map));
+                ICON_CACHE.put(cacheKey, icon != null ? icon : NO_ICON);
+            }
             return new AppInfo(bundleId, displayName, version, appDir, containerDir, icon, system);
         } catch (IOException | RuntimeException e) {
             return null;
@@ -358,8 +453,12 @@ final class AppRegistry {
     private static Bitmap decodeIconFile(File f) {
         if (!f.isFile()) return null;
         try {
-            byte[] png = ApplePng.normalize(f);
-            return BitmapFactory.decodeByteArray(png, 0, png.length);
+            byte[] raw = ApplePng.readBytes(f);
+            ApplePng.DecodedPixels decoded = ApplePng.decodeCgbi(raw);
+            if (decoded != null) {
+                return Bitmap.createBitmap(decoded.argb, decoded.width, decoded.height, Bitmap.Config.ARGB_8888);
+            }
+            return BitmapFactory.decodeByteArray(raw, 0, raw.length);
         } catch (IOException | RuntimeException e) {
             return null;
         }

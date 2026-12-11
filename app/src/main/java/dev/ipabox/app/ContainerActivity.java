@@ -167,21 +167,7 @@ public final class ContainerActivity extends Activity {
     private void updateRecentsIdentity(String bundleId, String fallbackName) {
         final android.content.Context app = getApplicationContext();
         new Thread(() -> {
-            AppRegistry.AppInfo matched = null;
-            for (AppRegistry.AppInfo info : AppRegistry.scanUserApps(app)) {
-                if (bundleId.equals(info.bundleId)) {
-                    matched = info;
-                    break;
-                }
-            }
-            if (matched == null) {
-                for (AppRegistry.AppInfo info : AppRegistry.scanSystemApps(app)) {
-                    if (bundleId.equals(info.bundleId)) {
-                        matched = info;
-                        break;
-                    }
-                }
-            }
+            AppRegistry.AppInfo matched = AppRegistry.findApp(app, bundleId);
             String label = (fallbackName != null && !fallbackName.isEmpty())
                     ? fallbackName
                     : (matched != null ? matched.displayName : bundleId);
