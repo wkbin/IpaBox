@@ -344,6 +344,7 @@ public final class ContainerActivity extends Activity {
     protected void onResume() {
         super.onResume();
         applyImmersiveMode();
+        if (panel != null) panel.refreshLayout();
     }
 
     @Override

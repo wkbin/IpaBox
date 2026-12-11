@@ -244,6 +244,8 @@
     <string name="btn_view_progress">View Progress</string>
     <string name="settings_floating_bar">In-app floating control bar</string>
     <string name="settings_floating_bar_detail">Show a draggable right-edge handle inside iOS apps with live FPS and quick exit</string>
+    <string name="settings_fill_screen">Fill screen</string>
+    <string name="settings_fill_screen_detail">Stretch slightly to match tall phone screens and remove top/bottom black bars (turn off for exact 19.5:9 aspect ratio)</string>
     <string name="overlay_home">Home</string>
     <string name="overlay_stop">Stop</string>
 

@@ -242,6 +242,9 @@ private fun SettingsScreen(
                     var floatingBar by remember {
                         mutableStateOf(ContainerSettings.isFloatingBarEnabled(context))
                     }
+                    var fillScreen by remember {
+                        mutableStateOf(ContainerSettings.isFillScreenEnabled(context))
+                    }
                     var collectingLogs by remember { mutableStateOf(false) }
                     var logError by remember { mutableStateOf<String?>(null) }
                     var devBridgeEnabled by remember {
@@ -428,6 +431,16 @@ private fun SettingsScreen(
                             onCheckedChange = {
                                 floatingBar = it
                                 ContainerSettings.setFloatingBarEnabled(context, it)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_fill_screen),
+                            detail = stringResource(R.string.settings_fill_screen_detail),
+                            checked = fillScreen,
+                            onCheckedChange = {
+                                fillScreen = it
+                                ContainerSettings.setFillScreenEnabled(context, it)
                             },
                         )
                     }

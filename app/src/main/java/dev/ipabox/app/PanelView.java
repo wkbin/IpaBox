@@ -39,6 +39,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final float TOP_EDGE_GUARD_FRACTION = 0.048f;
     private static final float BOTTOM_EDGE_GUARD_FRACTION = 0.028f;
     private static final float DEFAULT_ASPECT = 1170f / 2532f;
+    private static final float MAX_FILL_STRETCH_RATIO = 1.20f;
     private static final int MAX_FINGERS = 5;
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
@@ -180,10 +181,29 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
     }
 
+    void refreshLayout() {
+        int w = getWidth();
+        int h = getHeight();
+        if (w > 0 && h > 0) {
+            layoutScreen(w, h);
+            draw();
+        }
+    }
+
     private void layoutScreen(int width, int height) {
+        if (width <= 0 || height <= 0) return;
         float aspect = DEFAULT_ASPECT;
         synchronized (lock) {
-            if (frame != null) aspect = (float) frame.getWidth() / frame.getHeight();
+            if (frame != null && frame.getHeight() > 0) aspect = (float) frame.getWidth() / frame.getHeight();
+        }
+        float hostAspect = (float) width / height;
+        float ratio = Math.max(hostAspect / aspect, aspect / hostAspect);
+        if (ContainerSettings.isFillScreenEnabled(getContext()) && ratio <= MAX_FILL_STRETCH_RATIO) {
+            synchronized (lock) {
+                screen.set(0f, 0f, width, height);
+            }
+            placeLayer();
+            return;
         }
         float w = Math.min(width, height * aspect), h = w / aspect;
         float left = (width - w) / 2, top = (height - h) / 2;

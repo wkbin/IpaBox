@@ -23,6 +23,7 @@ final class ContainerSettings {
     private static final String KEY_KEEP_ALIVE = "container_keep_alive";
     private static final String KEY_AUTO_PREWARM = "auto_prewarm";
     private static final String KEY_FLOATING_BAR = "container_floating_bar";
+    private static final String KEY_FILL_SCREEN = "fill_screen";
     private static final String KEY_SHOW_SYSTEM_TOOLS = "show_system_tools";
 
     private ContainerSettings() { }
@@ -93,6 +94,14 @@ final class ContainerSettings {
 
     static void setFloatingBarEnabled(Context c, boolean enabled) {
         prefs(c).edit().putBoolean(KEY_FLOATING_BAR, enabled).apply();
+    }
+
+    static boolean isFillScreenEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_FILL_SCREEN, true);
+    }
+
+    static void setFillScreenEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_FILL_SCREEN, enabled).apply();
     }
 
     static boolean isShowSystemToolsEnabled(Context c) {
