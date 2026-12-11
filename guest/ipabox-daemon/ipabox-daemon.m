@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// IpaBox guest daemon: extends idroid-installd with Route-3 direct app launch and uninstall
+// IpaBox guest daemon: extends idroid-installd with direct app launch and uninstall
 // control over /private/var/mobile/Media/IpaBoxControl.
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/Foundation.h>

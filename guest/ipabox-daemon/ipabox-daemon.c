@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// IpaBox guest daemon: replaces idroid-installd with Route-3 single-shot direct app launch,
+// IpaBox guest daemon: replaces idroid-installd with single-shot direct app launch,
 // foreground exit/crash monitoring, and uninstall control over
 // /private/var/mobile/Media/IpaBoxControl while preserving IPA inbox installation.
 //

@@ -111,7 +111,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
- * Pure Route-3 iOS app container manager built with Jetpack Compose Material 3:
+ * iOS app container manager built with Jetpack Compose Material 3:
  * IPA import/install, container start/stop, per-app launch/pin/clear-data/uninstall.
  */
 class LauncherActivity : ComponentActivity() {

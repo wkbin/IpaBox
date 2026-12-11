@@ -196,7 +196,7 @@
     <string name="logs_failed">收集日志失败：%1$s</string>
     <string name="settings_about">关于 IpaBox</string>
     <string name="settings_licenses">开源许可与致谢</string>
-    <string name="about_body">IpaBox 是一个面向 Android 的路线 3 无缝 iOS 应用容器（dev.ipabox.app），将原生 IPA 管理启动器与优化的 Darwin/Mach + Vulkan GPU 运行时结合在一起。</string>
+    <string name="about_body">IpaBox 是一个面向 Android 的 iOS 应用容器（dev.ipabox.app），提供原生应用管理与直启体验，底层结合 Darwin/Mach 用户态运行时与 Vulkan GPU 加速。</string>
     <string name="about_firmware">iOS 系统文件属于 Apple 软件，按 Apple 许可协议在本地准备使用；IpaBox 本身不含任何 Apple 固件，且与 Apple、Google 无关。</string>
     <string name="licenses_body">IpaBox 基于 GPL-3.0-or-later 自由软件协议开源发布，不提供任何担保。</string>
     <string name="licenses_gpl">GNU 通用公共许可证</string>

@@ -196,7 +196,7 @@
     <string name="logs_failed">Failed to collect logs: %1$s</string>
     <string name="settings_about">About IpaBox</string>
     <string name="settings_licenses">Licenses &amp; Credits</string>
-    <string name="about_body">IpaBox is a Route-3 seamless iOS app container for Android (`dev.ipabox.app`), pairing a native IPA launcher with an optimized Darwin/Mach &amp; Vulkan GPU runtime.</string>
+    <string name="about_body">IpaBox is an iOS app container for Android (dev.ipabox.app), pairing a native Android app launcher and IPA manager with a Darwin/Mach runtime and Vulkan GPU acceleration.</string>
     <string name="about_firmware">iOS system files are Apple software prepared on-device under Apple\'s license. IpaBox contains no Apple firmware and is not affiliated with Apple or Google.</string>
     <string name="licenses_body">IpaBox is free software licensed under GPL-3.0-or-later with no warranty.</string>
     <string name="licenses_gpl">GNU General Public License</string>
