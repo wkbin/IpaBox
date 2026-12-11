@@ -315,6 +315,9 @@ final class Kernel {
             ++mine;
             try {
                 String exe = Os.readlink("/proc/" + pid + "/exe");
+                if (exe.endsWith(" (deleted)")) {
+                    exe = exe.substring(0, exe.length() - " (deleted)".length());
+                }
                 if (exe.endsWith("/libikernel.so")) {
                     android.os.Process.killProcess(pid);
                 } else if (exe.endsWith("/" + GpuHost.HOST)) {
@@ -344,7 +347,18 @@ final class Kernel {
                     break;
                 }
             }
-            if (new File("/proc/" + pid).exists()) android.os.Process.killProcess(pid);
+            if (new File("/proc/" + pid).exists()) {
+                android.os.Process.killProcess(pid);
+                long killDeadline = android.os.SystemClock.uptimeMillis() + 500;
+                while (new File("/proc/" + pid).exists() && android.os.SystemClock.uptimeMillis() < killDeadline) {
+                    try {
+                        Thread.sleep(25);
+                    } catch (InterruptedException x) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
         }
     }
 }
