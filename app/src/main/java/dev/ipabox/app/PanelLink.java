@@ -22,6 +22,9 @@ final class PanelLink {
     private static final int KEY = 0x594B4449;
     private static final int TIME = 0x4D544449;
     private static final int NO_PICTURES = 0x504E4449;
+    private static final int SENSOR_RATE = 0x52534449;
+    private static final int SENSOR = 0x4E534449;
+    private static final int DEVICE_MOTION = 0x4D444449;
 
     static final int DOWN = 0, MOVE = 1, UP = 2, CANCEL = 3;
     static final int USAGE_POWER = 0x30, USAGE_VOLUME_UP = 0xE9, USAGE_VOLUME_DOWN = 0xEA;
@@ -34,6 +37,8 @@ final class PanelLink {
     }
 
     private final Listener listener;
+    private final android.content.Context context;
+    private MotionSensors sensors;
     private final LinkedBlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
     private boolean started;
@@ -42,14 +47,16 @@ final class PanelLink {
     private long touchTime;
     private Thread reader, writer;
 
-    PanelLink(Listener listener) {
+    PanelLink(Listener listener, android.content.Context context) {
         this.listener = listener;
+        this.context = context.getApplicationContext();
     }
 
     synchronized void start(int port) {
         if (!running || started || port <= 0) return;
         this.port = port;
         started = true;
+        sensors = new MotionSensors(context, this);
         reader = new Thread(this::readLoop, "panel-link-in");
         writer = new Thread(this::writeLoop, "panel-link-out");
         reader.start();
@@ -59,25 +66,46 @@ final class PanelLink {
     void stop() {
         Socket s;
         Thread r, w;
+        MotionSensors ms;
         synchronized (this) {
             running = false;
             s = socket;
             r = reader;
             w = writer;
+            ms = sensors;
         }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
         if (r != null) r.interrupt();
         if (w != null) w.interrupt();
+        if (ms != null) ms.quit();
     }
 
     synchronized void touch(long nanos, int finger, int phase, float x, float y) {
+        time(nanos);
+        send(packet(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
+    }
+
+    synchronized void sensor(long nanos, int sensor, float x, float y, float z) {
+        if (sensor != MotionSensors.ORIENTATION && outgoing.size() > 8) return;
+        time(nanos);
+        send(packet(SENSOR).putInt(sensor).putFloat(x).putFloat(y).putFloat(z));
+    }
+
+    synchronized void deviceMotion(long nanos, float[] m) {
+        if (outgoing.size() > 8) return;
+        time(nanos);
+        ByteBuffer b = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN).putInt(DEVICE_MOTION);
+        for (float v : m) b.putFloat(v);
+        send(b.putInt(0));
+    }
+
+    private void time(long nanos) {
         if (nanos != touchTime) {
             touchTime = nanos;
             send(packet(TIME).putLong(nanos).putLong(0));
         }
-        send(packet(TOUCH).putInt(finger).putInt(phase).putFloat(x).putFloat(y));
     }
 
     void key(int usage, boolean down) {
@@ -118,6 +146,9 @@ final class PanelLink {
                     if (magic == POWER) {
                         if (b > 0) listener.onRefreshRate(b);
                         listener.onPower(a != 0);
+                    } else if (magic == SENSOR_RATE) {
+                        MotionSensors ms = sensors;
+                        if (ms != null) ms.rate(a, b);
                     } else if (magic == FRAME && a > 0 && b > 0 && a <= 8192 && b <= 8192) {
                         int size = a * b * 4;
                         if (pixels == null || pixels.capacity() != size) pixels = ByteBuffer.allocate(size);
@@ -125,11 +156,14 @@ final class PanelLink {
                         pixels.rewind();
                         listener.onFrame(a, b, pixels);
                     } else {
+                        android.util.Log.w("IpaBox", "panel link unexpected message 0x" + Integer.toHexString(magic));
                         throw new IOException("unexpected message " + Integer.toHexString(magic));
                     }
                 }
             } catch (IOException ignored) {
             } finally {
+                MotionSensors ms = sensors;
+                if (ms != null) ms.off();
                 synchronized (this) {
                     socket = null;
                 }

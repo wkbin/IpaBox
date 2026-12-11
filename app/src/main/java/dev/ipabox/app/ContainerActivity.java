@@ -128,7 +128,7 @@ public final class ContainerActivity extends Activity {
         }
 
         panel = new PanelView(this);
-        link = new PanelLink(panel);
+        link = new PanelLink(panel, this);
         panel.setLink(link);
         homeReady = new HomeReady(this, panel, () -> dispatchPendingLaunch());
         FrameLayout root = new FrameLayout(this);
@@ -532,7 +532,7 @@ public final class ContainerActivity extends Activity {
             camera.close();
             camera = null;
         }
-        link = new PanelLink(panel);
+        link = new PanelLink(panel, this);
         panel.setLink(link);
         super.onStop();
     }
