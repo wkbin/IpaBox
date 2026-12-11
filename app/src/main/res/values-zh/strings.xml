@@ -333,4 +333,9 @@
     <string name="files_rename_hint">新名称</string>
     <string name="files_action_failed">操作失败：%1$s</string>
     <string name="files_saf_tip">提示：安卓系统「文件」、MT 管理器等支持 SAF 的文件管理器，也可以在侧栏直接打开「IpaBox」读写容器目录。</string>
+    <string name="search_apps_hint">搜索应用</string>
+    <string name="search_apps_empty">未找到匹配的应用</string>
+    <string name="section_hint_long_press">长按管理</string>
+    <string name="btn_install_url_short">链接 / 扫码</string>
+    <string name="btn_stop_short">停止</string>
 </resources>

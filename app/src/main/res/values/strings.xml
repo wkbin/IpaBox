@@ -333,4 +333,9 @@
     <string name="files_rename_hint">New name</string>
     <string name="files_action_failed">Operation failed: %1$s</string>
     <string name="files_saf_tip">Tip: Android Files, MT Manager, and compatible file browsers can also access &quot;IpaBox&quot; directly in their storage sidebar.</string>
+    <string name="search_apps_hint">Search apps</string>
+    <string name="search_apps_empty">No matching apps</string>
+    <string name="section_hint_long_press">Long-press to manage</string>
+    <string name="btn_install_url_short">URL / QR</string>
+    <string name="btn_stop_short">Stop</string>
 </resources>

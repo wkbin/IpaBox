@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.EditNote
@@ -51,19 +52,18 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -97,8 +97,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -346,6 +348,7 @@ private fun LauncherScreen(
     var containerRunning by remember { mutableStateOf(false) }
     var setupProgress by remember { mutableStateOf<SetupDownloadProgress?>(null) }
     var selectedAppMenu by remember { mutableStateOf<AppRegistry.AppInfo?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
     var pendingConfirm by remember { mutableStateOf<Pair<AppRegistry.AppInfo, AppConfirmAction>?>(null) }
     var showOtaDialog by remember { mutableStateOf(false) }
     var otaInitialUrl by remember { mutableStateOf("") }
@@ -527,14 +530,30 @@ private fun LauncherScreen(
             )
         },
     ) { innerPadding ->
+        val trimmedQuery = searchQuery.trim()
+        val filteredUserApps = remember(state.userApps, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) state.userApps
+            else state.userApps.filter {
+                it.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                    it.bundleId.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+        val filteredSystemApps = remember(state.systemApps, trimmedQuery) {
+            if (trimmedQuery.isEmpty()) state.systemApps
+            else state.systemApps.filter {
+                it.displayName.contains(trimmedQuery, ignoreCase = true) ||
+                    it.bundleId.contains(trimmedQuery, ignoreCase = true)
+            }
+        }
+
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 160.dp),
+            columns = GridCells.Adaptive(minSize = 74.dp),
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ContainerStatusCard(
@@ -569,33 +588,77 @@ private fun LauncherScreen(
                 }
             } else if (state.loaded) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    SectionHeader(stringResource(R.string.section_installed_apps))
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(28.dp),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.cancel),
+                                    )
+                                }
+                            }
+                        },
+                        placeholder = { Text(stringResource(R.string.search_apps_hint)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
-                if (state.userApps.isEmpty()) {
+
+                if (trimmedQuery.isNotEmpty() && filteredUserApps.isEmpty() && (!state.showSystemTools || filteredSystemApps.isEmpty())) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        EmptyAppsCard()
+                        Text(
+                            text = stringResource(R.string.search_apps_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                        )
                     }
                 } else {
-                    items(state.userApps, key = { "user_${it.bundleId}" }) { app ->
-                        IosAppCard(
-                            app = app,
-                            onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
-                            onPinHome = { HomeShortcuts.pinToHomeScreen(activity, app) },
-                            onManage = { selectedAppMenu = app },
-                        )
+                    if (trimmedQuery.isEmpty() || filteredUserApps.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(
+                                title = stringResource(R.string.section_installed_apps),
+                                trailingHint = if (filteredUserApps.isNotEmpty()) stringResource(R.string.section_hint_long_press) else null,
+                            )
+                        }
+                        if (filteredUserApps.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                EmptyAppsCard()
+                            }
+                        } else {
+                            items(filteredUserApps, key = { "user_${it.bundleId}" }) { app ->
+                                IosAppTile(
+                                    app = app,
+                                    onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
+                                    onManage = { selectedAppMenu = app },
+                                )
+                            }
+                        }
                     }
-                }
-                if (state.showSystemTools && state.systemApps.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SectionHeader(stringResource(R.string.section_system_tools))
-                    }
-                    items(state.systemApps, key = { "sys_${it.bundleId}" }) { app ->
-                        IosAppCard(
-                            app = app,
-                            onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
-                            onPinHome = { HomeShortcuts.pinToHomeScreen(activity, app) },
-                            onManage = { selectedAppMenu = app },
-                        )
+                    if (state.showSystemTools && filteredSystemApps.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            SectionHeader(stringResource(R.string.section_system_tools))
+                        }
+                        items(filteredSystemApps, key = { "sys_${it.bundleId}" }) { app ->
+                            IosAppTile(
+                                app = app,
+                                onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
+                                onManage = { selectedAppMenu = app },
+                            )
+                        }
                     }
                 }
             }
@@ -728,7 +791,7 @@ private fun LauncherScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { selectedAppMenu = null }) {
-                    Text(stringResource(R.string.back))
+                    Text(stringResource(R.string.update_close))
                 }
             },
         )
@@ -1021,7 +1084,10 @@ private fun ContainerStatusCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Box(
                     modifier = Modifier
                         .size(10.dp)
@@ -1033,7 +1099,31 @@ private fun ContainerStatusCard(
                     text = statusLine,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (state.loaded && !state.setupNeeded && state.running) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onStopContainer,
+                        modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PowerSettingsNew,
+                            contentDescription = null,
+                            tint = statusColors.error,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.btn_stop_short),
+                            color = statusColors.error,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
             }
 
             if (state.loaded && !state.setupNeeded) {
@@ -1060,52 +1150,10 @@ private fun ContainerStatusCard(
                         )
                     }
 
-                    if (state.running) {
-                        OutlinedButton(
-                            onClick = onStopContainer,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PowerSettingsNew,
-                                contentDescription = null,
-                                tint = statusColors.error,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_stop_container),
-                                color = statusColors.error,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = onInstallUrl,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Link,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.btn_install_url),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                if (state.running) {
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = onInstallUrl,
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Link,
@@ -1114,7 +1162,7 @@ private fun ContainerStatusCard(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = stringResource(R.string.btn_install_url),
+                            text = stringResource(R.string.btn_install_url_short),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1191,14 +1239,28 @@ private fun SetupRequiredCard(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-    )
+private fun SectionHeader(title: String, trailingHint: String? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (!trailingHint.isNullOrEmpty()) {
+            Text(
+                text = trailingHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1227,157 +1289,106 @@ private fun EmptyAppsCard() {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun IosAppCard(
+private fun IosAppTile(
     app: AppRegistry.AppInfo,
     onLaunch: () -> Unit,
-    onPinHome: () -> Unit,
     onManage: () -> Unit,
 ) {
-    ElevatedCard(
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
-        modifier = Modifier.fillMaxWidth(),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onLaunch,
+                onLongClick = onManage,
+            )
+            .padding(vertical = 4.dp, horizontal = 2.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .combinedClickable(
-                    onClick = onLaunch,
-                    onLongClick = onManage,
+        Box(modifier = Modifier.size(64.dp)) {
+            val bmp = app.icon
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = app.displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .align(Alignment.BottomCenter)
+                        .clip(RoundedCornerShape(14.dp)),
                 )
-                .padding(12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(modifier = Modifier.size(46.dp)) {
-                    val bmp = app.icon
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
+            } else if (app.system) {
+                val sysIcon = systemToolVectorIcon(app.bundleId)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .align(Alignment.BottomCenter)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(HomeShortcuts.tileColor(app.bundleId))),
+                ) {
+                    if (sysIcon != null) {
+                        Icon(
+                            imageVector = sysIcon,
                             contentDescription = app.displayName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .align(Alignment.BottomStart)
-                                .clip(RoundedCornerShape(11.dp)),
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp),
                         )
-                    } else if (app.system) {
-                        val sysIcon = systemToolVectorIcon(app.bundleId)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .align(Alignment.BottomStart)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(Color(HomeShortcuts.tileColor(app.bundleId))),
-                        ) {
-                            if (sysIcon != null) {
-                                Icon(
-                                    imageVector = sysIcon,
-                                    contentDescription = app.displayName,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            } else {
-                                val initial = if (app.displayName.isEmpty()) "?" else app.displayName.take(1).uppercase()
-                                Text(
-                                    text = initial,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                )
-                            }
-                        }
                     } else {
                         val initial = if (app.displayName.isEmpty()) "?" else app.displayName.take(1).uppercase()
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .align(Alignment.BottomStart)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(Color(HomeShortcuts.tileColor(app.bundleId))),
-                        ) {
-                            Text(
-                                text = initial,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
-                    }
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.align(Alignment.TopEnd),
-                    ) {
                         Text(
-                            text = "iOS",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = initial,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                            color = Color.White,
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = app.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = if (app.version.isEmpty()) app.bundleId else "v${app.version}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                IconButton(
-                    onClick = onManage,
-                    modifier = Modifier.size(28.dp),
+            } else {
+                val initial = if (app.displayName.isEmpty()) "?" else app.displayName.take(1).uppercase()
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .align(Alignment.BottomCenter)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(HomeShortcuts.tileColor(app.bundleId))),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.MoreVert,
-                        contentDescription = stringResource(R.string.app_more_actions),
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text(
+                        text = initial,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            FilledTonalButton(
-                onClick = onPinHome,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.align(Alignment.TopEnd),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.AddToHomeScreen,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.app_pin_home),
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    text = "iOS",
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = app.displayName,
+            style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 15.sp,
+        )
     }
 }
 
