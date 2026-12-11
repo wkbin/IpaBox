@@ -30,11 +30,18 @@ final class GuestFiles {
 
     static void install(Context c, File root) {
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
-        if (installDaemon(c, root)) installerJob(c, root);
+        installDaemons(c, root);
+        daemonJobs(c, root);
         shallowFramebuffer(root);
+        registry(c, root);
     }
 
     static boolean needsDaemonUpdate(Context c, File root) {
+        if (!new File(root, "usr/libexec/idroid-dns").exists()) {
+            try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
+                if (apk.getEntry("assets/daemons/idroid-dns") != null) return true;
+            } catch (IOException ignored) { }
+        }
         if (!ContainerBridge.hasDirectLaunchDaemon(c)) return false;
         byte[] bytes = readApkAsset(c, "assets/daemon/ipabox-daemon");
         if (bytes == null) return false;
@@ -47,13 +54,16 @@ final class GuestFiles {
         }
     }
 
-    private static boolean installDaemon(Context c, File root) {
+    private static void installDaemons(Context c, File root) {
         File libexec = new File(root, "usr/libexec");
+        int count = copy(c, "assets/daemons/", libexec);
+        if (count == 0) {
+            copy(c, "assets/installer/", libexec);
+        }
         if (ContainerBridge.hasDirectLaunchDaemon(c)) {
             byte[] bytes = readApkAsset(c, "assets/daemon/ipabox-daemon");
-            if (bytes != null) return writeExecutable(new File(libexec, "idroid-installd"), bytes);
+            if (bytes != null) writeExecutable(new File(libexec, "idroid-installd"), bytes);
         }
-        return copy(c, "assets/installer/", libexec) > 0;
     }
 
     private static boolean writeExecutable(File target, byte[] bytes) {
@@ -93,20 +103,43 @@ final class GuestFiles {
         }
     }
 
-    private static void installerJob(Context c, File root) {
-        File cache = new File(root, "System/Library/xpc/launchd.plist");
+    private static void registry(Context c, File root) {
+        File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
+        if (!fwprep.exists()) return;
+        File tree = new File(FirmwareDownload.dir(c), "DeviceTree.d27ap.im4p");
+        java.util.List<String> cmd = new java.util.ArrayList<>(
+                Arrays.asList(fwprep.getPath(), "registry", "-root", root.getPath()));
+        if (tree.exists()) cmd.add(tree.getPath());
         try {
-            byte[] all = readAll(cache);
-            if (new String(all, StandardCharsets.ISO_8859_1).contains("dev.idroid.installd")) return;
+            Process p = new ProcessBuilder(cmd)
+                    .redirectErrorStream(true)
+                    .redirectOutput(new File(root.getParentFile(), "fwprep-registry.log"))
+                    .start();
+            if (!p.waitFor(30, TimeUnit.SECONDS)) p.destroy();
+            else if (p.exitValue() != 0) Log.w(TAG, "fwprep registry failed (files/fwprep-registry.log)");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot update IOKit registry", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void daemonJobs(Context c, File root) {
+        if (!new File(root, "System/Library/xpc/launchd.plist").exists()) return;
+        try {
             File fwprep = new File(c.getApplicationInfo().nativeLibraryDir, "libfwprep.so");
-            if (!fwprep.exists()) return;
+            if (!fwprep.exists()) {
+                Log.w(TAG, "no fwprep in this build: cannot register guest daemons");
+                return;
+            }
             Process p = new ProcessBuilder(fwprep.getPath(), "job", "-root", root.getPath())
                     .redirectErrorStream(true)
                     .redirectOutput(new File(root.getParentFile(), "fwprep-job.log"))
                     .start();
             if (!p.waitFor(30, TimeUnit.SECONDS)) p.destroy();
+            else if (p.exitValue() != 0) Log.w(TAG, "fwprep job failed (files/fwprep-job.log)");
         } catch (IOException e) {
-            Log.w(TAG, "cannot add installer job", e);
+            Log.w(TAG, "cannot register guest daemons", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }

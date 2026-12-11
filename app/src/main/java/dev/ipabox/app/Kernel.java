@@ -54,6 +54,7 @@ final class Kernel {
             return State.RUNNING;
         }
         killAll();
+        BatteryLink.start(c);
         File home = home(c);
         HomeReady.forget(c);
         ContainerBridge.clearPendingLaunchCommands(c);
@@ -64,8 +65,15 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
+        cmd.add("--battery-socket");
+        cmd.add(BatteryLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));
-        cmd.addAll(GpuHost.start(c, home));
+        List<String> gpu = GpuHost.start(c, home);
+        cmd.addAll(gpu);
+        if (gpu.isEmpty()) {
+            cmd.add("--guest-env");
+            cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
+        }
         cmd.addAll(lines(new File(home, "ikernel.args")));
         List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);

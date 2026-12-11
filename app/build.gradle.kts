@@ -36,8 +36,8 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 12
-        versionName = "0.4.6"
+        versionCode = 13
+        versionName = "0.5.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -93,9 +93,9 @@ android {
 }
 
 val upstreamApkProp = providers.gradleProperty("ipabox.upstreamApk")
-    .orElse("c:/work2/iDroid/build/apk/upstream/iDroid-1266b87.apk")
+    .orElse(rootProject.layout.projectDirectory.file("build/upstream/iDroid-a5770db.apk").asFile.absolutePath)
 val gpuNativeDirProp = providers.gradleProperty("ipabox.gpuNativeDir")
-    .orElse("c:/work2/iDroid/build/opt-native")
+    .orElse(rootProject.layout.projectDirectory.dir("build/gpu-native-v050").asFile.absolutePath)
 val ipaboxNativeDirProp = providers.gradleProperty("ipabox.nativeDir")
     .orElse(rootProject.layout.projectDirectory.dir("build/native").asFile.absolutePath)
 val daemonBinProp = providers.gradleProperty("ipabox.daemonBin")
@@ -212,7 +212,8 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
             File(jniArm64, "libreims_vgpu_compile.so"),
             File(assetsRoot, "gpu/reims-graphics.bundle/reims-graphics"),
             File(assetsRoot, "audio/iDroidAudio.driver/iDroidAudio"),
-            File(assetsRoot, "installer/idroid-installd"),
+            File(assetsRoot, "daemons/idroid-dns"),
+            File(assetsRoot, "daemons/idroid-installd"),
             File(assetsRoot, "LICENSE"),
             File(assetsRoot, "tools/ipabox-dev"),
         )

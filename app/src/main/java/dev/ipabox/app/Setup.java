@@ -131,8 +131,13 @@ final class Setup {
         return new StatFs(Kernel.home(c).getPath()).getAvailableBytes();
     }
 
+    static long storageNeeded(Context c) {
+        long have = Math.max(0L, Math.min(FirmwareDownload.have(c), FirmwareDownload.TOTAL));
+        return STORAGE_NEEDED - have;
+    }
+
     static boolean storageOk(Context c) {
-        return storageOk(c, STORAGE_NEEDED);
+        return storageOk(c, storageNeeded(c));
     }
 
     static boolean storageOkLocal(Context c) {

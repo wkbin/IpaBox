@@ -57,15 +57,18 @@ final class GpuHost {
                     .redirectOutput(log);
             b.environment().put("HOME", dir.getPath());
             b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
+            long from = log.length();
             Process p = b.start();
-            for (int i = 0; i < 150 && p.isAlive(); i++) {
-                if (says(log, "listening on")) {
+            for (int i = 0; i < 150; i++) {
+                boolean said = says(log, from, "gpu-host: listening on " + SOCKET + "\n");
+                if (!p.isAlive()) break;
+                if (said) {
                     Log.i(TAG, "GPU host is up");
                     return options(c);
                 }
                 Thread.sleep(100);
             }
-            p.destroy();
+            end(p);
             Log.w(TAG, "GPU host failed to start; falling back to CPU");
         } catch (IOException | InterruptedException e) {
             Log.w(TAG, "GPU host error; falling back to CPU", e);
@@ -83,23 +86,39 @@ final class GpuHost {
         log.delete();
         Process p = null;
         try {
+            long from = log.length();
             ProcessBuilder b = new ProcessBuilder(host.getPath(), "-v", SOCKET + "-probe")
                     .directory(dir)
                     .redirectErrorStream(true)
-                    .redirectOutput(log);
+                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
             b.environment().put("HOME", dir.getPath());
             b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
             p = b.start();
-            for (int i = 0; i < 150 && p.isAlive(); i++) {
-                if (says(log, "listening on")) return Probe.YES;
+            boolean up = false;
+            for (int i = 0; i < 150; i++) {
+                boolean said = says(log, from, "gpu-host: listening on " + SOCKET + "-probe\n");
+                if (!p.isAlive()) break;
+                if (said) {
+                    up = true;
+                    break;
+                }
                 Thread.sleep(100);
             }
-            return says(log, "listening on") ? Probe.YES : Probe.REFUSED;
+            end(p);
+            p = null;
+            return up ? Probe.YES : Probe.REFUSED;
         } catch (IOException | InterruptedException e) {
             return Probe.REFUSED;
         } finally {
-            if (p != null) p.destroy();
+            if (p != null) p.destroyForcibly();
         }
+    }
+
+    private static boolean end(Process p) throws InterruptedException {
+        p.destroy();
+        if (p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) return true;
+        p.destroyForcibly();
+        return p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
     private static List<String> options(Context c) {
@@ -156,9 +175,10 @@ final class GpuHost {
         }
     }
 
-    private static boolean says(File log, String what) {
+    private static boolean says(File log, long from, String what) {
         try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
-            byte[] b = new byte[(int) Math.min(r.length(), 65536)];
+            r.seek(Math.min(from, r.length()));
+            byte[] b = new byte[(int) Math.min(r.length() - r.getFilePointer(), 65536)];
             r.readFully(b);
             return new String(b, java.nio.charset.StandardCharsets.ISO_8859_1).contains(what);
         } catch (IOException e) {
