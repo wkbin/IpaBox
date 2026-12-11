@@ -54,6 +54,23 @@
             android:theme="@style/LauncherTheme"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:screenOrientation="portrait" />
+        <activity
+            android:name=".FilesActivity"
+            android:exported="false"
+            android:label="@string/files_title"
+            android:theme="@style/LauncherTheme"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:screenOrientation="portrait" />
+        <provider
+            android:name=".ContainerDocumentsProvider"
+            android:authorities="dev.ipabox.app.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
         <provider
             android:name=".LogProvider"
             android:authorities="dev.ipabox.app.logs"

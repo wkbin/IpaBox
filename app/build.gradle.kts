@@ -36,8 +36,8 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 28
-        versionName = "0.6.2"
+        versionCode = 29
+        versionName = "0.7.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -104,10 +104,11 @@ val rootLicenseFile = rootProject.layout.projectDirectory.file("LICENSE")
 val cliToolFile = rootProject.layout.projectDirectory.file("tools/ipabox-dev")
 
 val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
-    inputs.property("upstreamApk", upstreamApkProp)
-    inputs.property("gpuNativeDir", gpuNativeDirProp)
-    inputs.property("ipaboxNativeDir", ipaboxNativeDirProp)
-    inputs.property("daemonBin", daemonBinProp)
+    inputs.file(upstreamApkProp)
+    inputs.dir(gpuNativeDirProp)
+    inputs.dir(ipaboxNativeDirProp)
+    // A local build may use the upstream daemon. Track additions and removals too.
+    inputs.files(daemonBinProp)
     inputs.file(rootLicenseFile)
     inputs.file(cliToolFile)
     outputs.dir(stagedRuntimeDir)

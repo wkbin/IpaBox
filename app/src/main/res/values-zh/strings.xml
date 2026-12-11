@@ -303,4 +303,34 @@
     <string name="update_later">稍后</string>
     <string name="update_close">关闭</string>
     <string name="update_allow_install_hint">请在系统设置中允许 IpaBox 安装未知应用，然后再次点击「立即安装」。</string>
+
+    <!-- 容器文件双向互通与 Android 文件管理器挂载（DocumentsProvider）。 -->
+    <string name="files_title">容器文件</string>
+    <string name="files_provider_summary">iOS 容器与各应用沙盒文档</string>
+    <string name="app_manage_files">文件管理（导入 / 导出）</string>
+    <string name="files_space_on_iphone">我的 iPhone（系统「文件」）</string>
+    <string name="files_space_downloads">容器下载目录</string>
+    <string name="files_space_dcim">相册胶卷（DCIM）</string>
+    <string name="files_section_shared">公共共享目录</string>
+    <string name="files_section_apps">已安装应用沙盒（Documents）</string>
+    <string name="files_import">导入安卓文件</string>
+    <string name="files_new_folder">新建文件夹</string>
+    <string name="files_export_downloads">导出到 Download/IpaBox</string>
+    <string name="files_save_as">另存为…</string>
+    <string name="files_share">分享到其他安卓应用</string>
+    <string name="files_rename">重命名</string>
+    <string name="files_delete">删除</string>
+    <string name="files_delete_confirm">确定删除「%1$s」吗？</string>
+    <string name="files_empty_dir">当前目录为空，点击下方或右上角即可从安卓导入文件。</string>
+    <string name="files_empty_spaces">暂未发现可用的容器目录。</string>
+    <string name="files_need_first_launch">该应用尚未初始化数据沙盒，请先在容器内启动一次后再管理其文件。</string>
+    <string name="files_launch_to_init">立即启动应用</string>
+    <string name="files_imported_count">已导入 %1$d 个文件到容器。</string>
+    <string name="files_exported_to">已导出到 %1$s</string>
+    <string name="files_export_failed">导出失败：%1$s</string>
+    <string name="files_import_failed">部分文件导入失败。</string>
+    <string name="files_folder_name_hint">文件夹名称</string>
+    <string name="files_rename_hint">新名称</string>
+    <string name="files_action_failed">操作失败：%1$s</string>
+    <string name="files_saf_tip">提示：安卓系统「文件」、MT 管理器等支持 SAF 的文件管理器，也可以在侧栏直接打开「IpaBox」读写容器目录。</string>
 </resources>

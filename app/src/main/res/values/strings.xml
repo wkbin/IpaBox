@@ -303,4 +303,34 @@
     <string name="update_later">Later</string>
     <string name="update_close">Close</string>
     <string name="update_allow_install_hint">Please enable &quot;Install unknown apps&quot; for IpaBox, then tap Install Now.</string>
+
+    <!-- Bidirectional container file manager and Android DocumentsProvider. -->
+    <string name="files_title">Container Files</string>
+    <string name="files_provider_summary">iOS container &amp; app Documents</string>
+    <string name="app_manage_files">Manage Files (Documents)</string>
+    <string name="files_space_on_iphone">On My iPhone (Files.app)</string>
+    <string name="files_space_downloads">Container Downloads</string>
+    <string name="files_space_dcim">Camera Roll (DCIM)</string>
+    <string name="files_section_shared">Shared Container Folders</string>
+    <string name="files_section_apps">Installed App Documents</string>
+    <string name="files_import">Import Files</string>
+    <string name="files_new_folder">New Folder</string>
+    <string name="files_export_downloads">Export to Download/IpaBox</string>
+    <string name="files_save_as">Save As…</string>
+    <string name="files_share">Share to Android App</string>
+    <string name="files_rename">Rename</string>
+    <string name="files_delete">Delete</string>
+    <string name="files_delete_confirm">Delete &quot;%1$s&quot;?</string>
+    <string name="files_empty_dir">This folder is empty. Tap Import Files to copy files from Android.</string>
+    <string name="files_empty_spaces">No container storage folders available yet.</string>
+    <string name="files_need_first_launch">This app has not created its Documents sandbox yet. Launch it once inside the container, then reopen Manage Files.</string>
+    <string name="files_launch_to_init">Launch App Now</string>
+    <string name="files_imported_count">Imported %1$d file(s) into container.</string>
+    <string name="files_exported_to">Exported to %1$s</string>
+    <string name="files_export_failed">Export failed: %1$s</string>
+    <string name="files_import_failed">Some files could not be imported.</string>
+    <string name="files_folder_name_hint">Folder name</string>
+    <string name="files_rename_hint">New name</string>
+    <string name="files_action_failed">Operation failed: %1$s</string>
+    <string name="files_saf_tip">Tip: Android Files, MT Manager, and compatible file browsers can also access &quot;IpaBox&quot; directly in their storage sidebar.</string>
 </resources>

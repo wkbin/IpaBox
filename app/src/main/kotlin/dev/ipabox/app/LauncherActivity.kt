@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
@@ -341,6 +342,8 @@ private fun LauncherScreen(
 
     var state by remember { mutableStateOf(LauncherSnapshot()) }
     var resumeCount by remember { mutableIntStateOf(0) }
+    var statusTick by remember { mutableIntStateOf(0) }
+    var containerRunning by remember { mutableStateOf(false) }
     var setupProgress by remember { mutableStateOf<SetupDownloadProgress?>(null) }
     var selectedAppMenu by remember { mutableStateOf<AppRegistry.AppInfo?>(null) }
     var pendingConfirm by remember { mutableStateOf<Pair<AppRegistry.AppInfo, AppConfirmAction>?>(null) }
@@ -358,7 +361,7 @@ private fun LauncherScreen(
                 if (Setup.needed(appContext) || Kernel.isRunning(appContext)) false
                 else Kernel.boot(appContext) == Kernel.State.RUNNING
             }
-            if (booted) onTriggerRefresh()
+            if (booted) statusTick++
         }
     }
 
@@ -412,11 +415,16 @@ private fun LauncherScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(resumeCount, refreshTick, statusTick) {
+        containerRunning = withContext(Dispatchers.IO) {
+            !Setup.needed(appContext) && Kernel.isRunning(appContext)
+        }
+    }
+
     LaunchedEffect(resumeCount, refreshTick) {
         val prevSig = lastShortcutSig
         val result = withContext(Dispatchers.IO) {
             val setupNeeded = Setup.needed(appContext)
-            val running = !setupNeeded && Kernel.isRunning(appContext)
             val gpu = ContainerSettings.isGpuEnabled(appContext)
             val showSystemTools = ContainerSettings.isShowSystemToolsEnabled(appContext)
             val userApps = if (setupNeeded) emptyList() else AppRegistry.scanUserApps(appContext)
@@ -432,7 +440,6 @@ private fun LauncherScreen(
             LauncherSnapshot(
                 loaded = true,
                 setupNeeded = setupNeeded,
-                running = running,
                 gpuEnabled = gpu,
                 showSystemTools = showSystemTools,
                 userApps = userApps,
@@ -495,6 +502,16 @@ private fun LauncherScreen(
                     }
                 },
                 actions = {
+                    if (state.loaded && !state.setupNeeded) {
+                        IconButton(onClick = {
+                            context.startActivity(Intent(context, FilesActivity::class.java))
+                        }) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOpen,
+                                contentDescription = stringResource(R.string.files_title),
+                            )
+                        }
+                    }
                     IconButton(onClick = {
                         context.startActivity(Intent(context, SettingsActivity::class.java))
                     }) {
@@ -521,7 +538,7 @@ private fun LauncherScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ContainerStatusCard(
-                    state = state,
+                    state = state.copy(running = containerRunning),
                     onImportIpa = {
                         ensureKeepAliveNotificationPermission()
                         pickIpaLauncher.launch(arrayOf("*/*"))
@@ -535,7 +552,7 @@ private fun LauncherScreen(
                         Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
                             Kernel.shutdown(appContext)
-                            withContext(Dispatchers.Main) { onTriggerRefresh() }
+                            withContext(Dispatchers.Main) { statusTick++ }
                         }
                     },
                 )
@@ -647,6 +664,28 @@ private fun LauncherScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.app_pin_home_detail))
+                    }
+                    if (!app.system || app.bundleId == "com.apple.DocumentsApp") {
+                        FilledTonalButton(
+                            onClick = {
+                                selectedAppMenu = null
+                                val intent = Intent(context, FilesActivity::class.java)
+                                if (!app.system) {
+                                    intent.putExtra(FilesActivity.EXTRA_BUNDLE_ID, app.bundleId)
+                                    intent.putExtra(FilesActivity.EXTRA_APP_NAME, app.displayName)
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.app_manage_files))
+                        }
                     }
                     OutlinedButton(
                         onClick = {

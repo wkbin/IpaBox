@@ -9,6 +9,7 @@
 
 # Keep Android entry points & Kotlin companion helpers called from Java
 -keep class dev.ipabox.app.LogProvider { *; }
+-keep class dev.ipabox.app.ContainerDocumentsProvider { *; }
 -keep class androidx.core.content.FileProvider { *; }
 -keep class dev.ipabox.app.DownloadService { *; }
 -keep class dev.ipabox.app.DevBridgeService { *; }
