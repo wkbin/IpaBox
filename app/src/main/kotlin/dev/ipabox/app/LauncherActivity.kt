@@ -340,6 +340,21 @@ private fun LauncherScreen(
     var showOtaDialog by remember { mutableStateOf(false) }
     var otaInitialUrl by remember { mutableStateOf("") }
     var availableUpdate by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+    var userStoppedThisSession by remember { mutableStateOf(false) }
+    var prewarmAttempted by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.loaded, state.setupNeeded, state.running) {
+        if (state.loaded && !state.setupNeeded && !state.running && !userStoppedThisSession && !prewarmAttempted &&
+            ContainerSettings.isAutoPrewarmEnabled(appContext)
+        ) {
+            prewarmAttempted = true
+            delay(300)
+            val booted = withContext(Dispatchers.IO) {
+                if (Kernel.isRunning()) true else Kernel.boot(appContext) == Kernel.State.RUNNING
+            }
+            if (booted) onTriggerRefresh()
+        }
+    }
 
     LaunchedEffect(Unit) {
         delay(1500)
@@ -502,6 +517,7 @@ private fun LauncherScreen(
                         showOtaDialog = true
                     },
                     onStopContainer = {
+                        userStoppedThisSession = true
                         Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
                             Kernel.shutdown(appContext)

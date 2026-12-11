@@ -67,6 +67,7 @@ final class AudioLink {
     }
 
     private void run() {
+        long startedAt = android.os.SystemClock.uptimeMillis();
         byte[] header = new byte[16];
         AudioAttributes attrs = new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -171,7 +172,7 @@ final class AudioLink {
                 if (hasFocus && audioManager != null) audioManager.abandonAudioFocusRequest(focusReq);
             }
             try {
-                Thread.sleep(500);
+                Thread.sleep(android.os.SystemClock.uptimeMillis() - startedAt < 10_000L ? 100L : 500L);
             } catch (InterruptedException e) {
                 return;
             }

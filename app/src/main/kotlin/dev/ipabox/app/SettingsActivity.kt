@@ -231,6 +231,7 @@ private fun SettingsScreen(
             when (page) {
                 SettingsActivity.Page.MAIN -> {
                     var keepAlive by remember { mutableStateOf(ContainerSettings.isKeepAliveEnabled(context)) }
+                    var autoPrewarm by remember { mutableStateOf(ContainerSettings.isAutoPrewarmEnabled(context)) }
                     var showSystemTools by remember { mutableStateOf(ContainerSettings.isShowSystemToolsEnabled(context)) }
                     var storageStats by remember { mutableStateOf<AppRegistry.StorageStats?>(null) }
                     var gpuEnabled by remember { mutableStateOf(ContainerSettings.isGpuEnabled(context)) }
@@ -307,6 +308,16 @@ private fun SettingsScreen(
                                 } else {
                                     ContainerKeepAliveService.stop(context)
                                 }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_auto_prewarm),
+                            detail = stringResource(R.string.settings_auto_prewarm_detail),
+                            checked = autoPrewarm,
+                            onCheckedChange = { on ->
+                                autoPrewarm = on
+                                ContainerSettings.setAutoPrewarmEnabled(context, on)
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp))

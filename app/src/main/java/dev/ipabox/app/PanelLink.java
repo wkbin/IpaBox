@@ -82,6 +82,7 @@ final class PanelLink {
     }
 
     private void readLoop() {
+        long startedAt = android.os.SystemClock.uptimeMillis();
         ByteBuffer pixels = null;
         byte[] header = new byte[16];
         while (running) {
@@ -121,7 +122,7 @@ final class PanelLink {
                 }
             }
             try {
-                Thread.sleep(500);
+                Thread.sleep(android.os.SystemClock.uptimeMillis() - startedAt < 10_000L ? 100L : 500L);
             } catch (InterruptedException e) {
                 return;
             }

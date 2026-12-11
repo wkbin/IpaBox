@@ -25,17 +25,58 @@ import java.util.zip.ZipFile;
  */
 final class GuestFiles {
     private static final String TAG = "IpaBox";
+    private static final String STAMP_FILE = "guest-files.stamp";
 
     private GuestFiles() { }
 
+    @SuppressWarnings("deprecation")
+    static String installStamp(Context c) {
+        try {
+            android.content.pm.PackageInfo info = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            long ver = android.os.Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            return info.lastUpdateTime + " " + ver + " " + android.os.Build.FINGERPRINT;
+        } catch (Exception e) {
+            return android.os.Build.FINGERPRINT;
+        }
+    }
+
+    private static boolean isUpToDate(Context c, File root) {
+        File stamp = new File(Kernel.home(c), STAMP_FILE);
+        if (!stamp.isFile()) return false;
+        try {
+            String saved = new String(readAll(stamp), StandardCharsets.UTF_8).trim();
+            if (!installStamp(c).equals(saved)) return false;
+        } catch (IOException e) {
+            return false;
+        }
+        return new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver/iDroidAudio").isFile()
+                && new File(root, "usr/libexec/idroid-installd").isFile()
+                && new File(root, "usr/libexec/idroid-dns").isFile()
+                && new File(root, "private/var/Managed Preferences/mobile/.GlobalPreferences.plist").isFile();
+    }
+
+    private static void writeStamp(File stampFile, String value) {
+        try {
+            File fresh = new File(stampFile.getPath() + ".new");
+            try (OutputStream out = new FileOutputStream(fresh)) {
+                out.write((value + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+            fresh.renameTo(stampFile);
+        } catch (IOException ignored) { }
+    }
+
     static void install(Context c, File root) {
+        timeZone(root);
+        if (isUpToDate(c, root)) {
+            return;
+        }
         copy(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         installDaemons(c, root);
         daemonJobs(c, root);
         shallowFramebuffer(root);
-        timeZone(root);
         registry(c, root);
         camera(c, root);
+        writeStamp(new File(Kernel.home(c), STAMP_FILE), installStamp(c));
     }
 
     private static void camera(Context c, File root) {
@@ -72,6 +113,7 @@ final class GuestFiles {
     }
 
     static boolean needsDaemonUpdate(Context c, File root) {
+        if (isUpToDate(c, root)) return false;
         byte[] audioDriver = readApkAsset(c, "assets/audio/iDroidAudio.driver/iDroidAudio");
         if (audioDriver != null) {
             File targetAudio = new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver/iDroidAudio");

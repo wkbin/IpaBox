@@ -228,6 +228,8 @@
     <!-- 后台保活、存储统计与系统权限直达。 -->
     <string name="settings_keep_alive">容器后台常驻保活</string>
     <string name="settings_keep_alive_detail">容器运行时显示常驻通知，防止被 vivo/小米/OPPO 系统杀后台（秒开热启动）</string>
+    <string name="settings_auto_prewarm">打开主页自动预热容器</string>
+    <string name="settings_auto_prewarm_detail">打开 IpaBox 主页时提前在后台启动容器，减少点击应用时的等待时间</string>
     <string name="settings_storage_label">容器存储占用</string>
     <string name="settings_storage_calculating">正在统计占用空间…</string>
     <string name="settings_storage_detail">运行时 %1$s · 应用 %2$s · 数据 %3$s · 缓存 %4$s</string>

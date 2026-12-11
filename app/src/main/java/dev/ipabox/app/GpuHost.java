@@ -36,8 +36,19 @@ final class GpuHost {
     static final String TURNIP = "libvulkan_freedreno.so";
     private static final String SHIM = "libidroid_vulkan.so";
     private static final String DRIVER = "gpu-driver";
+    private static final String BUNDLE_STAMP = "gpu-bundle.stamp";
+    private static volatile Process hostProcess;
 
     private GpuHost() { }
+
+    static boolean isHostAlive() {
+        Process p = hostProcess;
+        return p != null && p.isAlive();
+    }
+
+    static void clearHostProcess() {
+        hostProcess = null;
+    }
 
     static List<String> start(Context c, File home) {
         if (!ContainerSettings.isGpuEnabled(c)) return Collections.emptyList();
@@ -59,6 +70,7 @@ final class GpuHost {
                 long from = log.length();
                 Process p = launch(cmd, dir, log);
                 if (listens(p, log, from, SOCKET)) {
+                    hostProcess = p;
                     Log.i(TAG, "GPU host is up (" + (turnip ? "Turnip" : "system driver") + ")");
                     remember(c, home, turnip);
                     return options(c, home);
@@ -164,11 +176,11 @@ final class GpuHost {
     private static boolean listens(Process p, File log, long from, String socket)
             throws InterruptedException {
         String ready = "gpu-host: listening on " + socket + "\n";
-        for (int i = 0; i < 150; i++) {
+        for (int i = 0; i < 750; i++) {
             boolean said = says(log, from, ready);
             if (!p.isAlive()) return false;
             if (said) return true;
-            Thread.sleep(100);
+            Thread.sleep(20);
         }
         return false;
     }
@@ -199,6 +211,14 @@ final class GpuHost {
     }
 
     private static void installBundle(Context c, File to) throws IOException {
+        File stampFile = new File(Kernel.home(c), BUNDLE_STAMP);
+        String expected = GuestFiles.installStamp(c);
+        if (stampFile.isFile() && new File(to, "reims-graphics").isFile()) {
+            try {
+                String saved = new String(readAll(stampFile), java.nio.charset.StandardCharsets.UTF_8).trim();
+                if (expected.equals(saved)) return;
+            } catch (IOException ignored) { }
+        }
         try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
             for (Enumeration<? extends ZipEntry> all = apk.entries(); all.hasMoreElements(); ) {
                 ZipEntry e = all.nextElement();
@@ -217,6 +237,13 @@ final class GpuHost {
                 }
             }
         }
+        try {
+            File fresh = new File(stampFile.getPath() + ".new");
+            try (OutputStream out = new FileOutputStream(fresh)) {
+                out.write((expected + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            fresh.renameTo(stampFile);
+        } catch (IOException ignored) { }
     }
 
     private static byte[] readAll(InputStream in) throws IOException {

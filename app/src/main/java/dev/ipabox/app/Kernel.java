@@ -46,6 +46,7 @@ final class Kernel {
     }
 
     static boolean isGpuHostRunning() {
+        if (GpuHost.isHostAlive()) return true;
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return false;
         int self = android.os.Process.myPid();
@@ -191,6 +192,7 @@ final class Kernel {
     }
 
     private static void killAll() {
+        GpuHost.clearHostProcess();
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return;
         int self = android.os.Process.myPid();

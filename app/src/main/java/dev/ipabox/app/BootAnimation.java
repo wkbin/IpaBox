@@ -14,7 +14,7 @@ import android.graphics.RectF;
  * Animated IpaBox logo splash drawn cleanly on PanelView while the container initializes.
  */
 final class BootAnimation {
-    static final float INTRO = 2.0f;
+    static final float INTRO = 0.45f;
     static final float WIDTH = 200, TOP = -100, BOTTOM = 90;
 
     private final Bitmap logo;
@@ -32,7 +32,7 @@ final class BootAnimation {
         c.save();
         c.translate(cx, cy);
         c.scale(unit, unit);
-        float in = Math.min(1f, t / 0.5f);
+        float in = Math.min(1f, t / 0.25f);
         float pulse = t < INTRO ? 0 : 0.5f - 0.5f * (float) Math.cos(2 * Math.PI * (t - INTRO) / 2.2f);
         float scale = (0.9f + 0.1f * in) * (1f + 0.03f * pulse);
         c.scale(scale, scale);

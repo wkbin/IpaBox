@@ -41,10 +41,10 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final int MAX_FINGERS = 5;
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
     private static final float GESTURE_EXCLUSION_WIDTH_DP = 48f;
-    private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
+    private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 180;
     private static final float SPLASH_WIDTH = 0.22f;
     private static final long READY_AT_LATEST_MS = 120_000;
-    private static final long QUIET_MS = 300, MOVING_MS = 1500, NO_FRAMES_MS = 3000;
+    private static final long QUIET_MS = 100, MOVING_MS = 600, NO_FRAMES_MS = 3000;
 
     private final Object lock = new Object();
     private Bitmap frame;

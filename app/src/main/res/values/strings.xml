@@ -228,6 +228,8 @@
     <!-- Keep-alive service, storage breakdown, and app permissions. -->
     <string name="settings_keep_alive">Keep container warm in background</string>
     <string name="settings_keep_alive_detail">Show persistent notification while running so OEM battery managers keep apps instant</string>
+    <string name="settings_auto_prewarm">Auto pre-warm on home open</string>
+    <string name="settings_auto_prewarm_detail">Start the container silently in the background when opening IpaBox so apps launch immediately</string>
     <string name="settings_storage_label">Container Storage</string>
     <string name="settings_storage_calculating">Calculating storage…</string>
     <string name="settings_storage_detail">Runtime %1$s · Apps %2$s · Data %3$s · Cache %4$s</string>

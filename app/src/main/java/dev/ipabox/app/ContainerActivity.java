@@ -513,7 +513,7 @@ public final class ContainerActivity extends Activity {
             String failPrefix = "FAIL " + target;
             if (result != null && (result.equals(okPrefix) || result.startsWith(okPrefix + " "))) {
                 fpsHandler.removeCallbacks(fadeOutOverlayTask);
-                fpsHandler.postDelayed(fadeOutOverlayTask, 450L);
+                fpsHandler.postDelayed(fadeOutOverlayTask, 80L);
                 return;
             }
             if (result != null && (result.equals(failPrefix) || result.startsWith(failPrefix + " "))) {
@@ -530,7 +530,7 @@ public final class ContainerActivity extends Activity {
                 fadeOutLaunchOverlay();
                 return;
             }
-            fpsHandler.postDelayed(this, 150L);
+            fpsHandler.postDelayed(this, 50L);
         }
     };
 
@@ -548,8 +548,7 @@ public final class ContainerActivity extends Activity {
                 String crashedPrefix = "CRASHED " + target;
                 if (state.equals(activePrefix) || state.startsWith(activePrefix + " ")) {
                     if (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) {
-                        fpsHandler.removeCallbacks(fadeOutOverlayTask);
-                        fpsHandler.postDelayed(fadeOutOverlayTask, 200L);
+                        fadeOutLaunchOverlay();
                     }
                 } else if (state.equals(exitedPrefix) || state.startsWith(exitedPrefix + " ")) {
                     long elapsedMs = parseElapsedMs(state, exitedPrefix);
@@ -575,7 +574,8 @@ public final class ContainerActivity extends Activity {
                     return;
                 }
             }
-            fpsHandler.postDelayed(this, 400L);
+            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) ? 150L : 400L;
+            fpsHandler.postDelayed(this, nextPoll);
         }
     };
 
@@ -663,14 +663,14 @@ public final class ContainerActivity extends Activity {
     private void startLaunchPolling(String bundleId) {
         if (ContainerBridge.hasDirectLaunchDaemon(this) && sessionBundleId != null) {
             fpsHandler.removeCallbacks(pollForegroundState);
-            fpsHandler.postDelayed(pollForegroundState, 400L);
+            fpsHandler.postDelayed(pollForegroundState, 150L);
         }
         if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
         if (activeLaunchBundleId != null && !activeLaunchBundleId.equals(bundleId)) return;
         activeLaunchBundleId = bundleId;
         launchDispatchedAtMs = SystemClock.uptimeMillis();
         fpsHandler.removeCallbacks(pollLaunchResult);
-        fpsHandler.postDelayed(pollLaunchResult, 150L);
+        fpsHandler.postDelayed(pollLaunchResult, 50L);
     }
 
     private void fadeOutLaunchOverlay() {
@@ -681,7 +681,7 @@ public final class ContainerActivity extends Activity {
         launchDispatchedAtMs = 0L;
         launchOverlay.animate()
                 .alpha(0f)
-                .setDuration(220L)
+                .setDuration(120L)
                 .withEndAction(() -> {
                     if (launchOverlay != null) {
                         launchOverlay.setVisibility(View.GONE);
