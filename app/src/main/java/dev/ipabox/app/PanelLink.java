@@ -17,7 +17,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 final class PanelLink {
     static final int PORT = 27042;
     private static final int FRAME = 0x42464449;
-    private static final int POWER = 0x57504449;
+    static final int POWER = 0x57504449;
     private static final int TOUCH = 0x43544449;
     private static final int KEY = 0x594B4449;
     private static final int TIME = 0x4D544449;
@@ -36,6 +36,8 @@ final class PanelLink {
     private final Listener listener;
     private final LinkedBlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>();
     private volatile boolean running = true;
+    private boolean started;
+    private int port = PORT;
     private volatile Socket socket;
     private long touchTime;
     private Thread reader, writer;
@@ -44,7 +46,10 @@ final class PanelLink {
         this.listener = listener;
     }
 
-    void start() {
+    synchronized void start(int port) {
+        if (!running || started || port <= 0) return;
+        this.port = port;
+        started = true;
         reader = new Thread(this::readLoop, "panel-link-in");
         writer = new Thread(this::writeLoop, "panel-link-out");
         reader.start();
@@ -52,13 +57,19 @@ final class PanelLink {
     }
 
     void stop() {
-        running = false;
-        Socket s = socket;
+        Socket s;
+        Thread r, w;
+        synchronized (this) {
+            running = false;
+            s = socket;
+            r = reader;
+            w = writer;
+        }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
-        reader.interrupt();
-        writer.interrupt();
+        if (r != null) r.interrupt();
+        if (w != null) w.interrupt();
     }
 
     synchronized void touch(long nanos, int finger, int phase, float x, float y) {
@@ -86,16 +97,19 @@ final class PanelLink {
         ByteBuffer pixels = null;
         byte[] header = new byte[16];
         while (running) {
+            boolean notified = false;
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", PORT), 1000);
+                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
                 s.setTcpNoDelay(true);
                 synchronized (this) {
+                    if (!running) break;
                     outgoing.clear();
                     touchTime = 0;
                     socket = s;
                 }
                 if (DisplayLink.LOADED) send(packet(NO_PICTURES).putInt(1).putInt(0).putInt(0).putInt(0));
                 listener.onConnection(this, true);
+                notified = true;
                 DataInputStream in = new DataInputStream(s.getInputStream());
                 while (running) {
                     in.readFully(header);
@@ -116,10 +130,10 @@ final class PanelLink {
                 }
             } catch (IOException ignored) {
             } finally {
-                if (socket != null) {
+                synchronized (this) {
                     socket = null;
-                    listener.onConnection(this, false);
                 }
+                if (notified) listener.onConnection(this, false);
             }
             try {
                 Thread.sleep(android.os.SystemClock.uptimeMillis() - startedAt < 10_000L ? 100L : 500L);

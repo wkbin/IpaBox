@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -358,7 +359,7 @@ private fun SetupScreen(
             val elapsedSec = ((SystemClock.uptimeMillis() - startMs) / 1000L).toInt()
             firstBootElapsedSec = elapsedSec
             val (iconReady, homeReady, running) = withContext(Dispatchers.IO) {
-                Triple(!Setup.firstBoot(appContext), HomeReady.isReady(appContext), Kernel.isRunning())
+                Triple(!Setup.firstBoot(appContext), HomeReady.isReady(appContext), Kernel.isRunning(appContext))
             }
             firstBootIconReady = iconReady
             if (iconReady && homeReady) {
@@ -793,6 +794,34 @@ private fun GpuStepContent(probe: GpuHost.Probe?) {
             GpuHost.Probe.REFUSED -> R.string.gpu_refused to CheckTone.WARNING
         }
         StatusCheckRow(stringResource(R.string.gpu_title), stringResource(detailRes), tone)
+        if (probe != GpuHost.Probe.YES) {
+            val context = LocalContext.current
+            val detail = remember(probe) { GpuHost.probeDetail(context, probe) }
+            var copied by remember(probe) { mutableStateOf(false) }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+            }
+            FilledTonalButton(
+                onClick = {
+                    val cm = context.getSystemService(ClipboardManager::class.java)
+                    cm?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.gpu_title), detail))
+                    copied = true
+                },
+            ) {
+                Text(stringResource(if (copied) R.string.phantom_copied else R.string.gpu_copy))
+            }
+        }
     }
 }
 

@@ -8,7 +8,7 @@ import android.view.Surface;
  * JNI bridge to libipaboxpanel.so (zero-copy SurfaceControl presentation).
  */
 final class DisplayLink {
-    private static PanelView owner;
+    private static volatile PanelView owner;
     static final boolean LOADED = load();
 
     private static boolean load() {
@@ -38,6 +38,15 @@ final class DisplayLink {
         return LOADED ? frameCount() : 0;
     }
 
+    static long frameSize() {
+        return LOADED ? frameSizeNative() : 0;
+    }
+
+    private static void onFrameSize() {
+        PanelView view = owner;
+        if (view != null) view.post(view::layoutByFrameSize);
+    }
+
     static synchronized void frameRate(PanelView view, float hz) {
         if (view == owner) setFrameRate(hz);
     }
@@ -46,6 +55,7 @@ final class DisplayLink {
     private static native void setFrameRate(float hz);
     private static native void setAlpha(float alpha);
     private static native long frameCount();
+    private static native long frameSizeNative();
     private static native void setPanel(int left, int top, int width, int height, boolean on);
 
     private DisplayLink() { }

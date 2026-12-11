@@ -55,11 +55,16 @@ static uint32_t g_generation;
 static int g_on_screen;
 static uint32_t g_on_screen_seq;
 static uint32_t g_frame_width, g_frame_height;
+static int g_size_changed;
 static struct Buffer g_buffers[kBuffers];
 static int g_started;
 static float g_rate;
 static float g_rate_set;
 static int g_rate_active;
+
+static JavaVM* g_vm;
+static jclass g_display_link;
+static jmethodID g_on_frame_size;
 
 enum { kIdleVrrMs = 1000 };
 
@@ -259,6 +264,7 @@ static void apply(AHardwareBuffer* buffer, uint32_t width, uint32_t height, int 
       ASurfaceTransaction_setGeometry(t, g_layer->control, &source, &dest, ANATIVEWINDOW_TRANSFORM_IDENTITY);
     g_on_screen = 1;
     g_on_screen_seq = seq;
+    if (width != g_frame_width || height != g_frame_height) g_size_changed = 1;
     g_frame_width = width, g_frame_height = height;
     g_rate_active = 1;
   }
@@ -274,6 +280,18 @@ static void forget_buffers(void) {
     if (g_buffers[i].buffer) AHardwareBuffer_release(g_buffers[i].buffer);
     g_buffers[i].buffer = NULL;
   }
+}
+
+static void tell_frame_size(void) {
+  JNIEnv* env = NULL;
+  if (!g_vm || !g_display_link || !g_on_frame_size) return;
+  if ((*g_vm)->GetEnv(g_vm, (void**)&env, JNI_VERSION_1_6) != JNI_OK) {
+    if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) return;
+    (*env)->CallStaticVoidMethod(env, g_display_link, g_on_frame_size);
+    (*g_vm)->DetachCurrentThread(g_vm);
+    return;
+  }
+  (*env)->CallStaticVoidMethod(env, g_display_link, g_on_frame_size);
 }
 
 static void serve(int fd) {
@@ -361,9 +379,13 @@ static void serve(int fd) {
       for (int i = 0; i < kBuffers; ++i)
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
       if (b && g_layer) {
+        int resized = 0;
         ++g_frames;
         apply(b->buffer, b->width, b->height, fence, p.c, p.d);
+        resized = g_size_changed;
+        g_size_changed = 0;
         pthread_mutex_unlock(&g_lock);
+        if (resized) tell_frame_size();
       } else {
         const struct FrameRelease frame = {.generation = g_generation, .seq = p.c};
         pthread_mutex_unlock(&g_lock);
@@ -393,6 +415,7 @@ static void serve(int fd) {
   }
   g_on_screen = 0;
   g_rate_active = 0;
+  g_size_changed = 1;
   forget_buffers();
   apply(NULL, 0, 0, -1, 0, 0);
   pthread_mutex_unlock(&g_lock);
@@ -426,7 +449,12 @@ static void* listen_main(void* arg) {
 }
 
 JNIEXPORT void JNICALL Java_dev_ipabox_app_DisplayLink_setSurface(JNIEnv* env, jclass cls, jobject surface) {
-  (void)cls;
+  if (g_vm == NULL) (*env)->GetJavaVM(env, &g_vm);
+  if (g_display_link == NULL) g_display_link = (jclass)(*env)->NewGlobalRef(env, cls);
+  if (g_on_frame_size == NULL) {
+    g_on_frame_size = (*env)->GetStaticMethodID(env, cls, "onFrameSize", "()V");
+    if (g_on_frame_size == NULL) (*env)->ExceptionClear(env);
+  }
   pthread_mutex_lock(&g_lock);
   if (g_layer) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
@@ -530,4 +558,13 @@ JNIEXPORT jlong JNICALL Java_dev_ipabox_app_DisplayLink_frameCount(JNIEnv* env, 
   int64_t n = g_frames;
   pthread_mutex_unlock(&g_lock);
   return n;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_ipabox_app_DisplayLink_frameSizeNative(JNIEnv* env, jclass cls) {
+  (void)env;
+  (void)cls;
+  pthread_mutex_lock(&g_lock);
+  jlong size = ((jlong)(uint32_t)g_frame_width << 32) | (jlong)(uint32_t)g_frame_height;
+  pthread_mutex_unlock(&g_lock);
+  return size;
 }

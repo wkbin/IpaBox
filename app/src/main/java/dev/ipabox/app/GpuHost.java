@@ -66,6 +66,10 @@ final class GpuHost {
                 cmd.addAll(driver(c, turnip));
                 List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
                 if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                int[] panel = panel(home);
+                if (panel != null) {
+                    Collections.addAll(cmd, "--mode", panel[0] + "x" + panel[1]);
+                }
                 Collections.addAll(cmd, "--display", libs + "/libipaboxrelay.so", SOCKET);
                 long from = log.length();
                 Process p = launch(cmd, dir, log);
@@ -116,6 +120,32 @@ final class GpuHost {
             Log.w(TAG, "GPU probe error", e);
         }
         return Probe.REFUSED;
+    }
+
+    /** Short GPU probe log summary for SetupActivity failure diagnosis. */
+    static String probeDetail(Context c, Probe outcome) {
+        StringBuilder detail = new StringBuilder();
+        if (outcome != Probe.NO_HOST) {
+            File log = new File(Kernel.home(c), "gpu-probe.log");
+            try (RandomAccessFile r = new RandomAccessFile(log, "r")) {
+                byte[] b = new byte[(int) Math.min(r.length(), 65536)];
+                r.readFully(b);
+                for (String line : new String(b, java.nio.charset.StandardCharsets.UTF_8).split("\n")) {
+                    line = line.trim();
+                    if (!line.contains("the device is below the runtime floor: it lacks")
+                            && !line.contains("the device is below the runtime's floor: it lacks")
+                            && !line.startsWith("gpu-host:")
+                            && !line.startsWith("reims-vgpu:")) continue;
+                    int limit = Math.min(1024, 4096 - detail.length() - (detail.length() > 0 ? 1 : 0));
+                    if (limit < 2) break;
+                    if (detail.length() > 0) detail.append('\n');
+                    detail.append(line.length() > limit ? line.substring(0, limit - 1) + "…" : line);
+                    if (detail.length() >= 4096) break;
+                }
+            } catch (IOException ignored) { }
+        }
+        return outcome.name() + "\n" + (detail.length() == 0
+                ? c.getString(R.string.gpu_detail_missing) : detail.toString());
     }
 
     private static List<Boolean> drivers(Context c, File home) {
@@ -183,6 +213,19 @@ final class GpuHost {
             Thread.sleep(20);
         }
         return false;
+    }
+
+    private static int[] panel(File home) {
+        int w = 0, h = 0;
+        for (String line : Kernel.lines(new File(home, "root/System/Library/Caches/idroid/identity"))) {
+            try {
+                if (line.startsWith("panel_width=")) w = Integer.parseInt(line.substring(12).trim());
+                else if (line.startsWith("panel_height=")) h = Integer.parseInt(line.substring(13).trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return w > 0 && h > 0 ? new int[]{w, h} : null;
     }
 
     private static List<String> options(Context c, File home) {

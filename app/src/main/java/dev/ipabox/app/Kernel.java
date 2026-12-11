@@ -26,6 +26,8 @@ import java.util.List;
 final class Kernel {
     private static final String TAG = "IpaBox";
     private static final long HOST_EXIT_MS = 3000;
+    /** Active panel link port (audio link uses {@code panelPort + 1}); relocated if 27042/27043 are busy. */
+    static volatile int panelPort = PanelLink.PORT;
     private static Process process;
     private static volatile boolean bootedWithGpu;
 
@@ -43,6 +45,11 @@ final class Kernel {
 
     static boolean isRunning() {
         return (process != null && process.isAlive()) || panelAnswers();
+    }
+
+    static boolean isRunning(Context c) {
+        if (process == null) panelPort = savedPort(c);
+        return isRunning();
     }
 
     static boolean isGpuHostRunning() {
@@ -69,7 +76,7 @@ final class Kernel {
     }
 
     static boolean isHealthy(Context c) {
-        if (!isRunning()) return false;
+        if (!isRunning(c)) return false;
         boolean expectGpu = bootedWithGpu
                 || (ContainerSettings.isGpuEnabled(c)
                     && new File(c.getApplicationInfo().nativeLibraryDir, GpuHost.HOST).exists()
@@ -79,6 +86,7 @@ final class Kernel {
 
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
+        if (process == null) panelPort = savedPort(c);
         boolean daemonUpdateNeeded = GuestFiles.needsDaemonUpdate(c, new File(home(c), "root"));
         if (!daemonUpdateNeeded && isHealthy(c)) {
             if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
@@ -87,6 +95,9 @@ final class Kernel {
         killAll();
         BatteryLink.start(c);
         File home = home(c);
+        List<String> extra = lines(new File(home, "ikernel.args"));
+        Integer override = overridePort(extra);
+        int port = override != null ? override : freePorts();
         HomeReady.forget(c);
         ContainerBridge.clearPendingLaunchCommands(c);
         ContainerBridge.clearLastLaunchResult(c);
@@ -106,7 +117,11 @@ final class Kernel {
             cmd.add("--guest-env");
             cmd.add("CA_DISABLE_ASYNCHRONOUS=1");
         }
-        cmd.addAll(lines(new File(home, "ikernel.args")));
+        if (override == null && port != PanelLink.PORT) {
+            cmd.add("--panel-port");
+            cmd.add(String.valueOf(port));
+        }
+        cmd.addAll(extra);
         List<String> program = lines(new File(home, "ikernel.run"));
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         try {
@@ -115,6 +130,8 @@ final class Kernel {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"))
                     .start();
+            panelPort = port;
+            savePort(c, port);
             Log.i(TAG, "booted: " + ikernel);
             if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
             return State.RUNNING;
@@ -184,20 +201,102 @@ final class Kernel {
     }
 
     private static boolean panelAnswers() {
+        int port = panelPort;
+        if (port <= 0) return false;
         try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress("127.0.0.1", PanelLink.PORT), 250);
+            s.connect(new InetSocketAddress("127.0.0.1", port), 300);
+            s.setSoTimeout(1000);
+            byte[] magic = new byte[4];
+            new java.io.DataInputStream(s.getInputStream()).readFully(magic);
+            return java.nio.ByteBuffer.wrap(magic).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt()
+                    == PanelLink.POWER;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static Integer overridePort(List<String> args) {
+        Integer port = null;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (!arg.startsWith("-")) break;
+            if ("--panel-port".equals(arg) && i + 1 < args.size()) {
+                try {
+                    int p = Integer.parseInt(args.get(++i));
+                    port = p > 0 && p < 65535 ? p : 0;
+                } catch (NumberFormatException e) {
+                    port = 0;
+                }
+            } else if (i + 1 < args.size()) {
+                i++;
+            }
+        }
+        return port;
+    }
+
+    private static int freePorts() {
+        long deadline = android.os.SystemClock.uptimeMillis() + 1000;
+        while (!canBind(PanelLink.PORT) || !canBind(PanelLink.PORT + 1)) {
+            if (android.os.SystemClock.uptimeMillis() < deadline) {
+                android.os.SystemClock.sleep(50);
+                continue;
+            }
+            for (int port = PanelLink.PORT + 2; port < PanelLink.PORT + 34; port += 2) {
+                if (canBind(port) && canBind(port + 1)) {
+                    Log.w(TAG, "another program has port " + PanelLink.PORT + ": the panel link on " + port);
+                    return port;
+                }
+            }
+            break;
+        }
+        return PanelLink.PORT;
+    }
+
+    private static boolean canBind(int port) {
+        try (java.net.ServerSocket s = new java.net.ServerSocket()) {
+            s.setReuseAddress(true);
+            s.bind(new InetSocketAddress("127.0.0.1", port));
             return true;
         } catch (IOException e) {
             return false;
         }
     }
 
+    private static File portFile(Context c) {
+        return new File(home(c), "panel.port");
+    }
+
+    private static int savedPort(Context c) {
+        List<String> saved = lines(portFile(c));
+        try {
+            int port = saved.isEmpty() ? PanelLink.PORT : Integer.parseInt(saved.get(0));
+            return port >= 0 && port < 65535 ? port : PanelLink.PORT;
+        } catch (NumberFormatException e) {
+            return PanelLink.PORT;
+        }
+    }
+
+    private static void savePort(Context c, int port) {
+        File f = portFile(c);
+        if (port == PanelLink.PORT) {
+            f.delete();
+            return;
+        }
+        try (java.io.FileWriter w = new java.io.FileWriter(f)) {
+            w.write(port + "\n");
+        } catch (IOException e) {
+            Log.w(TAG, "cannot keep the panel link's port", e);
+        }
+    }
+
     private static void killAll() {
+        long began = android.os.SystemClock.uptimeMillis();
         GpuHost.clearHostProcess();
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return;
         int self = android.os.Process.myPid();
         int uid = android.os.Process.myUid();
+        int mine = 0;
         List<Integer> hosts = new ArrayList<>();
         for (File e : entries) {
             int pid;
@@ -212,6 +311,7 @@ final class Kernel {
             } catch (ErrnoException x) {
                 continue;
             }
+            ++mine;
             try {
                 String exe = Os.readlink("/proc/" + pid + "/exe");
                 if (exe.endsWith("/libikernel.so")) {
@@ -226,6 +326,8 @@ final class Kernel {
                 // ignore
             }
         }
+        Log.i(TAG, "killAll: " + entries.length + " entries, " + mine + " ours, "
+                + (android.os.SystemClock.uptimeMillis() - began) + " ms");
         for (int pid : hosts) {
             try {
                 Os.kill(pid, OsConstants.SIGTERM);

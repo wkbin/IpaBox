@@ -309,7 +309,7 @@ private fun SettingsScreen(
                                         notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                     scope.launch(Dispatchers.IO) {
-                                        if (Kernel.isRunning()) ContainerKeepAliveService.start(appContext)
+                                        if (Kernel.isRunning(appContext)) ContainerKeepAliveService.start(appContext)
                                     }
                                 } else {
                                     ContainerKeepAliveService.stop(context)

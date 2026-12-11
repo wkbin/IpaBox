@@ -1,6 +1,7 @@
 # Keep JNI native callbacks and bridges
 -keep class dev.ipabox.app.DisplayLink {
     native <methods>;
+    static void onFrameSize();
 }
 -keepclasseswithmembernames,includedescriptorclasses class * {
     native <methods>;

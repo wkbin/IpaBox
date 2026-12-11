@@ -57,6 +57,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private long connectedAt;
     private long readyAt, framesAtReady, framesSeen, lastFrameAt, firstFrameAt;
     private long linkFrames;
+    private volatile long laidOutSize;
     private final RectF screen = new RectF();
     private int exclusionWidth, exclusionHeight;
     private float exclusionDensity;
@@ -193,9 +194,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void layoutScreen(int width, int height) {
         if (width <= 0 || height <= 0) return;
         float aspect = DEFAULT_ASPECT;
+        boolean hasFrame;
+        long hostSize = 0;
         synchronized (lock) {
-            if (frame != null && frame.getHeight() > 0) aspect = (float) frame.getWidth() / frame.getHeight();
+            hasFrame = frame != null && frame.getHeight() > 0;
+            if (hasFrame) aspect = (float) frame.getWidth() / frame.getHeight();
         }
+        if (!hasFrame) {
+            hostSize = DisplayLink.frameSize();
+            int fw = (int) (hostSize >>> 32), fh = (int) hostSize;
+            if (fw > 0 && fh > 0) {
+                aspect = (float) fw / fh;
+            } else {
+                hostSize = 0;
+            }
+        }
+        laidOutSize = hostSize;
         float hostAspect = (float) width / height;
         float ratio = Math.max(hostAspect / aspect, aspect / hostAspect);
         if (ContainerSettings.isFillScreenEnabled(getContext()) && ratio <= MAX_FILL_STRETCH_RATIO) {
@@ -229,6 +243,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     private void draw() {
         float alpha;
+        boolean byFrame;
+        synchronized (lock) {
+            if (!surfaceReady) return;
+            byFrame = frame == null;
+        }
+        if (byFrame) layoutByFrameSize();
         synchronized (lock) {
             if (!surfaceReady) return;
             Canvas c = getHolder().lockHardwareCanvas();
@@ -249,6 +269,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         DisplayLink.alpha(this, alpha);
         refreshGestureExclusion();
+    }
+
+    void layoutByFrameSize() {
+        long size = DisplayLink.frameSize();
+        if (size == 0 || size == laidOutSize) return;
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        layoutScreen(w, h);
     }
 
     private void keepMoving() {

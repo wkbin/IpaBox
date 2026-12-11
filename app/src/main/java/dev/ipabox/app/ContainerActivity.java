@@ -403,9 +403,17 @@ public final class ContainerActivity extends Activity {
         activityStarted = true;
         kernelReadyForLaunch = false;
         final android.content.Context app = getApplicationContext();
+        final PanelLink startLink = link;
+        final AudioLink startSound = new AudioLink(this);
+        sound = startSound;
         new Thread(() -> {
             boolean first = Setup.firstBoot(app);
             Kernel.State state = Kernel.boot(app);
+            int port = Kernel.panelPort;
+            if (state != Kernel.State.FAILED && port > 0) {
+                startLink.start(port);
+                startSound.start(port + 1);
+            }
             kernelReadyForLaunch = (state == Kernel.State.RUNNING);
             homeReady.start();
             if (state == Kernel.State.FAILED) {
@@ -418,9 +426,6 @@ public final class ContainerActivity extends Activity {
             }
             if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
         }, "boot").start();
-        link.start();
-        sound = new AudioLink(this);
-        sound.start();
         volume = new VolumeLink(new java.io.File(getFilesDir(), "volume.sock").getPath(), this::onGuestVolume);
         volume.start();
         if (audio != null) {
@@ -517,8 +522,11 @@ public final class ContainerActivity extends Activity {
         fpsHandler.removeCallbacks(pollForegroundState);
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
         hideLaunchOverlayImmediate();
-        sound.stop();
-        link.stop();
+        if (sound != null) {
+            sound.stop();
+            sound = null;
+        }
+        if (link != null) link.stop();
         homeReady.stop();
         if (camera != null) {
             camera.close();

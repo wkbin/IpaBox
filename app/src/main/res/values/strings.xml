@@ -85,6 +85,8 @@
     <string name="gpu_ok">Vulkan GPU acceleration is ready.</string>
     <string name="gpu_no_host">No GPU host binary in this build: falling back to CPU rendering.</string>
     <string name="gpu_refused">GPU driver refused by Metal translator: falling back to CPU rendering.</string>
+    <string name="gpu_detail_missing">The GPU probe detail was not recorded.</string>
+    <string name="gpu_copy">Copy</string>
 
     <string name="background_title">Container processes</string>
     <string name="background_body">Android 12+ limits an app to 32 child processes (“phantom process” limit). Lift it so container daemons stay alive.</string>

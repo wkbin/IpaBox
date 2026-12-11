@@ -24,12 +24,13 @@ import java.nio.ByteOrder;
  * Pauses/flushes AudioTrack and drops audio focus when silent so AudioFlinger/DSP can sleep.
  */
 final class AudioLink {
-    static final int PORT = PanelLink.PORT + 1;
     private static final int FORMAT = 0x55414449;
     private static final int IDLE_TIMEOUT_MS = 1500;
 
     private final AudioManager audioManager;
     private volatile boolean running = true;
+    private boolean started;
+    private int port = PanelLink.PORT + 1;
     private volatile Socket socket;
     private Thread thread;
 
@@ -37,18 +38,26 @@ final class AudioLink {
         this.audioManager = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
     }
 
-    void start() {
+    synchronized void start(int port) {
+        if (!running || started || port <= 0) return;
+        this.port = port;
+        started = true;
         thread = new Thread(this::run, "audio-link");
         thread.start();
     }
 
     void stop() {
-        running = false;
-        Socket s = socket;
+        Socket s;
+        Thread t;
+        synchronized (this) {
+            running = false;
+            s = socket;
+            t = thread;
+        }
         if (s != null) {
             try { s.close(); } catch (IOException ignored) { }
         }
-        if (thread != null) thread.interrupt();
+        if (t != null) t.interrupt();
     }
 
     private boolean readPacket(InputStream in, byte[] buf) throws IOException {
@@ -81,9 +90,12 @@ final class AudioLink {
             AudioTrack track = null;
             boolean hasFocus = false;
             try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", PORT), 1000);
+                s.connect(new InetSocketAddress("127.0.0.1", port), 1000);
                 s.setTcpNoDelay(true);
-                socket = s;
+                synchronized (this) {
+                    if (!running) break;
+                    socket = s;
+                }
                 InputStream rawIn = s.getInputStream();
                 DataInputStream in = new DataInputStream(rawIn);
                 in.readFully(header);
@@ -167,7 +179,9 @@ final class AudioLink {
                 }
             } catch (IOException | RuntimeException ignored) {
             } finally {
-                socket = null;
+                synchronized (this) {
+                    socket = null;
+                }
                 if (track != null) track.release();
                 if (hasFocus && audioManager != null) audioManager.abandonAudioFocusRequest(focusReq);
             }

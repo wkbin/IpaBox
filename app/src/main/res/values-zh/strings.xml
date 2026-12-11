@@ -85,6 +85,8 @@
     <string name="gpu_ok">Vulkan GPU 加速可用。</string>
     <string name="gpu_no_host">当前构建缺少 GPU 宿主库：将退回 CPU 渲染。</string>
     <string name="gpu_refused">GPU 特性未通过校验：将退回 CPU 渲染（较慢）。</string>
+    <string name="gpu_detail_missing">未记录到 GPU 检测详情。</string>
+    <string name="gpu_copy">复制详情</string>
 
     <string name="background_title">容器后台进程</string>
     <string name="background_body">Android 12+ 默认限制单个 App 最多 32 个子进程（幽灵进程限制），必须解除以免容器后台被杀。</string>

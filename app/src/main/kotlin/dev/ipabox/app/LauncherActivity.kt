@@ -225,7 +225,7 @@ class LauncherActivity : ComponentActivity() {
                 if (isDestroyed) break
                 runOnUiThread { refreshSignal.intValue++ }
             }
-            if (!Kernel.isRunning()) Kernel.boot(appCtx)
+            if (!Kernel.isRunning(appCtx)) Kernel.boot(appCtx)
         }, "ota-refresh").start()
     }
 
@@ -355,7 +355,7 @@ private fun LauncherScreen(
         if (!prewarmAttempted && ContainerSettings.isAutoPrewarmEnabled(appContext)) {
             prewarmAttempted = true
             val booted = withContext(Dispatchers.IO) {
-                if (Setup.needed(appContext) || Kernel.isRunning()) false
+                if (Setup.needed(appContext) || Kernel.isRunning(appContext)) false
                 else Kernel.boot(appContext) == Kernel.State.RUNNING
             }
             if (booted) onTriggerRefresh()
@@ -416,7 +416,7 @@ private fun LauncherScreen(
         val prevSig = lastShortcutSig
         val result = withContext(Dispatchers.IO) {
             val setupNeeded = Setup.needed(appContext)
-            val running = !setupNeeded && Kernel.isRunning()
+            val running = !setupNeeded && Kernel.isRunning(appContext)
             val gpu = ContainerSettings.isGpuEnabled(appContext)
             val showSystemTools = ContainerSettings.isShowSystemToolsEnabled(appContext)
             val userApps = if (setupNeeded) emptyList() else AppRegistry.scanUserApps(appContext)
