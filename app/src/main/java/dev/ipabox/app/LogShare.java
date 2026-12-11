@@ -51,6 +51,9 @@ final class LogShare {
             text(out, "device.txt", "Collected " + new Date() + "\n\n" + SettingsActivity.device(c) + "\n" + listing(home));
             for (String name : LOGS) tail(out, name, new File(home, name), LOG_TAIL);
             for (String name : SETTINGS) tail(out, name, new File(home, name), LOG_TAIL);
+            tail(out, "ipabox-daemon.log", new File(home, "root/private/var/mobile/Media/IpaBoxControl/.daemon.log"), CRASH_TAIL);
+            tail(out, "last-launch.txt", new File(home, "root/private/var/mobile/Media/IpaBoxControl/.last-launch"), 4096);
+            tail(out, "foreground.txt", new File(home, "root/private/var/mobile/Media/IpaBoxControl/.foreground"), 4096);
             logcat(out);
             for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
         }

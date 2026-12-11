@@ -16,6 +16,7 @@
 #define DARWIN_O_RDONLY 0
 #define DARWIN_O_WRONLY 1
 #define DARWIN_O_RDWR 2
+#define DARWIN_O_APPEND 0x8
 #define DARWIN_O_CREAT 0x200
 #define DARWIN_O_TRUNC 0x400
 #define DARWIN_O_CLOEXEC 0x1000000
@@ -133,6 +134,7 @@ static const char kForegroundPart[] = "/private/var/mobile/Media/IpaBoxControl/.
 static const char kHomeDir[] = "/private/var/idroid";
 static const char kHomeReady[] = "/private/var/idroid/home-ready";
 static const char kHomeReadyPart[] = "/private/var/idroid/home-ready.part";
+static const char kDaemonLogPath[] = "/private/var/mobile/Media/IpaBoxControl/.daemon.log";
 
 static volatile int g_home_ready = 0;
 static volatile int g_fbs_done = 0;
@@ -141,6 +143,7 @@ static char g_fbs_err[160];
 
 static volatile uint32_t g_watch_gen = 0;
 static volatile int g_fbs_init_lock = 0;
+static volatile int g_inbox_lock = 0;
 static void* g_fbs_monitor = NULL;
 
 struct watch_ctx {
@@ -160,6 +163,12 @@ static void log_msg(const char* fmt, ...) {
   if (total > (int)(sizeof buf - 2)) total = (int)(sizeof buf - 2);
   buf[total++] = '\n';
   (void)write(2, buf, (size_t)total);
+  int lfd = open(kDaemonLogPath, DARWIN_O_WRONLY | DARWIN_O_CREAT | DARWIN_O_APPEND | DARWIN_O_CLOEXEC,
+                 0644);
+  if (lfd >= 0) {
+    (void)write(lfd, buf, (size_t)total);
+    close(lfd);
+  }
 }
 
 static inline void* sel(const char* name) { return sel_registerName(name); }
@@ -470,6 +479,9 @@ static bool install_entry(const char* entry_name, char* display_buf, size_t disp
 }
 
 static void scan_inbox(void) {
+  while (__sync_lock_test_and_set(&g_inbox_lock, 1) != 0) {
+    usleep(20000);
+  }
   void* pool = objc_autoreleasePoolPush();
   void* fm = msg0(cls_named("NSFileManager"), "defaultManager");
   void* names = msg2(fm, "contentsOfDirectoryAtPath:error:", ns_str(kInboxPath), NULL);
@@ -495,6 +507,7 @@ static void scan_inbox(void) {
     objc_autoreleasePoolPop(entry_pool);
   }
   objc_autoreleasePoolPop(pool);
+  __sync_lock_release(&g_inbox_lock);
 }
 
 static void write_status_file(const char* part_path, const char* final_path, const char* status,
@@ -762,8 +775,11 @@ static void launch_bundle_id(const char* bundle_id) {
   }
   void* ws = msg0(cls_named("LSApplicationWorkspace"), "defaultWorkspace");
   if (ws && !msg_bool1(ws, "applicationIsInstalled:", ns_str(bundle_id))) {
-    log_msg("%s not registered yet; scanning inbox first", bundle_id);
+    log_msg("%s not registered yet; waiting for inbox install", bundle_id);
     scan_inbox();
+    for (int wait = 0; wait < 10 && !msg_bool1(ws, "applicationIsInstalled:", ns_str(bundle_id)); ++wait) {
+      usleep(250000);
+    }
   }
 
   for (int attempt = 0; attempt < 2; ++attempt) {
@@ -924,7 +940,6 @@ static void start_control_watcher(void) {
 
 int main(void) {
   void* pool = objc_autoreleasePoolPush();
-  log_msg("starting guest daemon");
   watch_home();
   dlopen("/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager",
          DARWIN_RTLD_NOW);
@@ -938,6 +953,10 @@ int main(void) {
   ((unsigned char (*)(void*, void*, void*, unsigned char, void*, void**))objc_msgSend)(
       fm, sel("createDirectoryAtPath:withIntermediateDirectories:attributes:error:"),
       ns_str(kControlDir), 1, NULL, NULL);
+  int lfd = open(kDaemonLogPath, DARWIN_O_WRONLY | DARWIN_O_CREAT | DARWIN_O_TRUNC | DARWIN_O_CLOEXEC,
+                 0644);
+  if (lfd >= 0) close(lfd);
+  log_msg("starting guest daemon");
 
   start_control_watcher();
 
