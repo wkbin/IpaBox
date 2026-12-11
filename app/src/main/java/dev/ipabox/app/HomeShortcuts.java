@@ -13,7 +13,6 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Icon;
@@ -71,31 +70,6 @@ final class HomeShortcuts {
             canvas.drawText(ch, ICON_SIZE / 2f, y, letterPaint);
         }
 
-        // Top-right "iOS" container badge inside circular safe zone so it never collides with Android's
-        // bottom-right app icon badge or clips under launcher masks.
-        RectF pill = new RectF(126f, 64f, 186f, 94f);
-        float radius = 15f;
-
-        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fill.setColor(0xEB11141B);
-        fill.setShadowLayer(6f, 0f, 3f, 0x80000000);
-        canvas.drawRoundRect(pill, radius, radius, fill);
-
-        Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(3f);
-        stroke.setColor(0xFF3DDC84);
-        canvas.drawRoundRect(pill, radius, radius, stroke);
-
-        Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
-        text.setColor(0xFFF5F5F7);
-        text.setTextSize(19f);
-        text.setTypeface(Typeface.DEFAULT_BOLD);
-        text.setTextAlign(Paint.Align.CENTER);
-        Paint.FontMetrics tfm = text.getFontMetrics();
-        float ty = pill.centerY() - ((tfm.ascent + tfm.descent) / 2f);
-        canvas.drawText("iOS", pill.centerX(), ty, text);
-
         return out;
     }
 
@@ -107,7 +81,7 @@ final class HomeShortcuts {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return new ShortcutInfo.Builder(c, shortcutId(app.bundleId))
                 .setShortLabel(app.displayName)
-                .setLongLabel(app.displayName + " (iOS)")
+                .setLongLabel(app.displayName)
                 .setIcon(Icon.createWithAdaptiveBitmap(buildBadgedAdaptiveBitmap(app)))
                 .setIntent(launch)
                 .build();

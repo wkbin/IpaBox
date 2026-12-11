@@ -25,7 +25,7 @@
     <string name="app_more_actions">应用操作</string>
     <string name="app_launch">运行应用</string>
     <string name="app_pin_home">添加到桌面</string>
-    <string name="app_pin_home_detail">添加到 Android 桌面（带 iOS 角标）</string>
+    <string name="app_pin_home_detail">添加到 Android 桌面</string>
     <string name="app_clear_data">清除数据</string>
     <string name="app_clear_data_confirm">确定清除「%1$s」的沙盒文档、缓存与偏好设置吗？（应用本体保留）</string>
     <string name="app_data_cleared">已清除「%1$s」的应用数据。</string>
@@ -35,7 +35,7 @@
     <string name="confirm">确定</string>
     <string name="cancel">取消</string>
     <string name="shortcut_pin_requested">已请求将「%1$s」添加到桌面。vivo/小米/OPPO 如未弹窗，请在应用权限中开启「桌面快捷方式」。</string>
-    <string name="shortcut_updated">「%1$s」已在桌面，已更新图标与 iOS 角标。</string>
+    <string name="shortcut_updated">「%1$s」已在桌面，已更新快捷方式图标。</string>
     <string name="shortcut_unsupported">当前系统桌面不支持创建快捷方式。</string>
     <string name="shortcut_app_uninstalled">该 iOS 应用已从 IpaBox 卸载，可以移除这个快捷方式。</string>
     <string name="container_starting">正在后台启动容器…</string>
