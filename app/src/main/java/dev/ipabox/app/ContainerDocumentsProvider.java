@@ -49,7 +49,7 @@ public final class ContainerDocumentsProvider extends DocumentsProvider {
             Document.COLUMN_SIZE,
     };
 
-    private static final class ResolvedDoc {
+    static final class ResolvedDoc {
         final ContainerFiles.Space space;
         final File file;
         final boolean isVirtualRoot;
@@ -225,8 +225,9 @@ public final class ContainerDocumentsProvider extends DocumentsProvider {
             ContainerFiles.deleteEntry(doc.file, doc.space.dir);
         } catch (IOException e) {
             throw new FileNotFoundException("Failed to delete: " + e.getMessage());
+        } finally {
+            notifyParentChanged(ctx, parentDocId(documentId));
         }
-        notifyParentChanged(ctx, parentDocId(documentId));
     }
 
     @Override
@@ -249,12 +250,19 @@ public final class ContainerDocumentsProvider extends DocumentsProvider {
 
     @Override
     public boolean isChildDocument(String parentDocumentId, String documentId) {
-        if (parentDocumentId == null || documentId == null) return false;
-        if (parentDocumentId.equals(documentId)) return true;
-        if (ROOT_DOC_ID.equals(parentDocumentId)) {
-            return documentId.startsWith(SPACE_PREFIX);
+        try {
+            Context ctx = requireContextCompat();
+            ResolvedDoc parent = resolveDoc(ctx, parentDocumentId);
+            if (parentDocumentId.equals(documentId)) return true;
+            ResolvedDoc child = resolveDoc(ctx, documentId);
+            if (parent.isVirtualRoot) return !child.isVirtualRoot;
+            return !child.isVirtualRoot && parent.file.isDirectory()
+                    && parent.space.id.equals(child.space.id)
+                    && !parent.file.equals(child.file)
+                    && ContainerFiles.isInside(child.file, parent.file);
+        } catch (FileNotFoundException e) {
+            return false;
         }
-        return documentId.startsWith(parentDocumentId + "/");
     }
 
     private Context requireContextCompat() throws FileNotFoundException {
@@ -284,7 +292,7 @@ public final class ContainerDocumentsProvider extends DocumentsProvider {
         );
     }
 
-    private static ResolvedDoc resolveDoc(Context ctx, String documentId) throws FileNotFoundException {
+    static ResolvedDoc resolveDoc(Context ctx, String documentId) throws FileNotFoundException {
         if (ROOT_DOC_ID.equals(documentId)) {
             return new ResolvedDoc(null, null, true, false);
         }
@@ -301,20 +309,20 @@ public final class ContainerDocumentsProvider extends DocumentsProvider {
         if (space == null || space.dir == null || !ContainerFiles.isInside(space.dir, ContainerFiles.mobileRoot(ctx))) {
             throw new FileNotFoundException("Space unavailable: " + spaceId);
         }
-        if (relPath.isEmpty()) {
+        if (slash < 0) {
             return new ResolvedDoc(space, space.dir, false, true);
         }
         if (relPath.contains("\\")) {
             throw new FileNotFoundException("Invalid path: " + documentId);
         }
         File cur = space.dir;
-        for (String seg : relPath.split("/")) {
+        for (String seg : relPath.split("/", -1)) {
             if (seg.isEmpty() || ".".equals(seg) || "..".equals(seg)) {
                 throw new FileNotFoundException("Invalid path segment: " + documentId);
             }
             cur = new File(cur, seg);
         }
-        if (!cur.exists() || Files.isSymbolicLink(cur.toPath()) || !ContainerFiles.isInside(cur, space.dir)) {
+        if (!ContainerFiles.safePath(cur, space.dir) || !cur.exists() || !ContainerFiles.isInside(cur, space.dir)) {
             throw new FileNotFoundException("Not found: " + documentId);
         }
         return new ResolvedDoc(space, cur, false, false);

@@ -32,6 +32,7 @@ import java.util.Date;
 import java.util.Enumeration;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.ZipEntry;
@@ -89,38 +90,27 @@ final class IpaInstaller {
     }
 
     private static boolean install(Context c, Uri uri) {
-        File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
         String name = displayName(c, uri);
         if (name == null) name = String.valueOf(uri.getLastPathSegment());
-        String entry = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
-        File part = new File(inbox, entry + ".part");
-        File tmpIpa = new File(c.getCacheDir(), "ipa-import-" + entry + ".ipa");
+        File tmpIpa = null;
         try {
-            if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException("cannot make " + inbox);
-            long size = size(c, uri), free = new StatFs(inbox.getPath()).getAvailableBytes();
-            if (size > 0 && size * 2 > free) {
-                toast(c, c.getString(R.string.ipa_no_space, Setup.bytes(size * 2), Setup.bytes(free)));
+            long size = size(c, uri), free = new StatFs(c.getCacheDir().getPath()).getAvailableBytes();
+            if (size > free) {
+                toast(c, c.getString(R.string.ipa_no_space, Setup.bytes(size), Setup.bytes(free)));
                 return false;
             }
+            tmpIpa = File.createTempFile("ipa-import-", ".ipa", c.getCacheDir());
             copyUriToFile(c, uri, tmpIpa);
-            int found = unpackZipFile(tmpIpa, part);
-            if (found != 0) {
-                deleteAll(part);
-                toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
-                return false;
-            }
-            normalizeExtractedAppPlists(new File(part, "Payload"));
-            if (!part.renameTo(new File(inbox, entry))) throw new IOException("cannot rename " + part);
+            InstallResult result = installFile(c, tmpIpa, name);
+            if (!result.ok) toast(c, result.error);
+            return result.ok;
         } catch (IOException | SecurityException e) {
             Log.e(TAG, "cannot unpack " + uri, e);
-            deleteAll(part);
             toast(c, c.getString(R.string.ipa_read_failed, name));
             return false;
         } finally {
-            tmpIpa.delete();
+            if (tmpIpa != null) tmpIpa.delete();
         }
-        wake(new File(inbox, ".wake"));
-        return true;
     }
 
     static InstallResult installFile(Context c, File ipaFile, String displayName) {
@@ -129,17 +119,13 @@ final class IpaInstaller {
         }
         String name = (displayName != null && !displayName.isEmpty()) ? displayName : ipaFile.getName();
         File inbox = new File(Kernel.home(c), "root/private/var/mobile/Media/iDroidInbox");
-        String entry = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
+        String entry = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date()) + "-" + UUID.randomUUID();
         File part = new File(inbox, entry + ".part");
         try {
             if (!inbox.isDirectory() && !inbox.mkdirs()) {
                 return new InstallResult(false, "Cannot create inbox directory", null, null);
             }
-            long size = ipaFile.length(), free = new StatFs(inbox.getPath()).getAvailableBytes();
-            if (size > 0 && size * 2 > free) {
-                return new InstallResult(false, c.getString(R.string.ipa_no_space, Setup.bytes(size * 2), Setup.bytes(free)), null, null);
-            }
-            int found = unpackZipFile(ipaFile, part);
+            int found = unpackZipFile(c, ipaFile, part);
             if (found != 0) {
                 deleteAll(part);
                 return new InstallResult(false, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name), null, null);
@@ -223,37 +209,53 @@ final class IpaInstaller {
         }
     }
 
-    private static int unpackZipFile(File ipaFile, File to) throws IOException {
+    private static int unpackZipFile(Context c, File ipaFile, File to) throws IOException {
         try {
-            return tryUnpackWithCharset(ipaFile, to, StandardCharsets.UTF_8);
+            return tryUnpackWithCharset(c, ipaFile, to, StandardCharsets.UTF_8);
         } catch (IllegalArgumentException utf8Malformed) {
             deleteAll(to);
             Charset fallback = Charset.isSupported("GBK")
                     ? Charset.forName("GBK")
                     : StandardCharsets.ISO_8859_1;
-            return tryUnpackWithCharset(ipaFile, to, fallback);
+            return tryUnpackWithCharset(c, ipaFile, to, fallback);
         } catch (ZipException badZip) {
             Log.w(TAG, "Invalid ZIP archive: " + ipaFile.getName(), badZip);
             return -1;
         }
     }
 
-    private static int tryUnpackWithCharset(File ipaFile, File to, Charset charset) throws IOException {
+    private static String payloadPath(ZipEntry entry) {
+        String name = entry.getName().replace('\\', '/');
+        while (name.startsWith("./")) name = name.substring(2);
+        while (name.startsWith("/")) name = name.substring(1);
+        if (!name.regionMatches(true, 0, "Payload/", 0, 8)) return null;
+        String rel = name.substring(8);
+        if (rel.isEmpty() || rel.startsWith("._")) return null;
+        return "Payload/" + Normalizer.normalize(rel, Normalizer.Form.NFD);
+    }
+
+    private static int tryUnpackWithCharset(Context c, File ipaFile, File to, Charset charset) throws IOException {
         boolean any = false, payload = false;
         if (!to.isDirectory() && !to.mkdirs()) throw new IOException("cannot make " + to);
         String canonTo = to.getCanonicalPath();
         byte[] buf = new byte[1 << 16];
         try (ZipFile zip = new ZipFile(ipaFile, charset)) {
+            long needed = 0;
+            for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements(); ) {
+                ZipEntry entry = entries.nextElement();
+                if (!entry.isDirectory() && payloadPath(entry) != null) {
+                    needed = Math.addExact(needed, Math.max(0L, entry.getSize()));
+                }
+            }
+            long free = new StatFs(to.getPath()).getAvailableBytes();
+            if (needed > free) {
+                throw new IOException(c.getString(R.string.ipa_no_space, Setup.bytes(needed), Setup.bytes(free)));
+            }
             for (Enumeration<? extends ZipEntry> all = zip.entries(); all.hasMoreElements(); ) {
                 ZipEntry e = all.nextElement();
                 any = true;
-                String entryName = e.getName().replace('\\', '/');
-                while (entryName.startsWith("./")) entryName = entryName.substring(2);
-                while (entryName.startsWith("/")) entryName = entryName.substring(1);
-                if (!entryName.regionMatches(true, 0, "Payload/", 0, 8)) continue;
-                String rel = entryName.substring(8);
-                if (rel.isEmpty() || rel.startsWith("._")) continue;
-                String normalized = "Payload/" + Normalizer.normalize(rel, Normalizer.Form.NFD);
+                String normalized = payloadPath(e);
+                if (normalized == null) continue;
                 payload = true;
                 File f = new File(to, normalized);
                 if (!f.getCanonicalPath().startsWith(canonTo + File.separator)) continue;

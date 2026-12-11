@@ -24,6 +24,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.LinkOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -77,8 +79,34 @@ final class ContainerFiles {
 
     private ContainerFiles() { }
 
+    private static final class ImportCommit {
+        static { System.loadLibrary("ipaboxfiles"); }
+
+        private static native int renameNoReplace(byte[] source, byte[] target);
+
+        private static byte[] path(File file) {
+            return (file.getAbsolutePath() + '\0').getBytes(StandardCharsets.UTF_8);
+        }
+    }
+
     static File mobileRoot(Context c) {
         return new File(Kernel.home(c), "root/private/var/mobile");
+    }
+
+    static boolean runtimeReady(Context c) {
+        return FirmwareInstall.status.phase != FirmwareInstall.Phase.RUNNING && Kernel.hasFirmware(c);
+    }
+
+    static void requireRuntime(Context c) throws IOException {
+        if (!runtimeReady(c)) throw new IOException("Container storage unavailable");
+    }
+
+    static boolean safePath(File file, File root) {
+        for (File cur = file; cur != null; cur = cur.getParentFile()) {
+            if (Files.isSymbolicLink(cur.toPath()) || ".".equals(cur.getName()) || "..".equals(cur.getName())) return false;
+            if (cur.equals(root)) return true;
+        }
+        return false;
     }
 
     static boolean isInside(File candidate, File root) {
@@ -111,6 +139,7 @@ final class ContainerFiles {
                 Map<String, Object> map = BinaryPlist.parse(meta);
                 if (LOCAL_STORAGE_GROUP.equals(BinaryPlist.getString(map, "MCMMetadataIdentifier"))) {
                     File storage = new File(dir, "File Provider Storage");
+                    if (!safePath(storage, mobileRoot(c))) return null;
                     if (!storage.exists()) {
                         storage.mkdirs();
                         setContainerPerms(storage, true);
@@ -122,7 +151,7 @@ final class ContainerFiles {
         for (File dir : dirs) {
             if (!dir.isDirectory()) continue;
             File storage = new File(dir, "File Provider Storage");
-            if (storage.isDirectory() && isInside(storage, mobileRoot(c))) {
+            if (storage.isDirectory() && safePath(storage, mobileRoot(c))) {
                 return storage;
             }
         }
@@ -131,16 +160,17 @@ final class ContainerFiles {
 
     static File ensureDownloadsDir(Context c) {
         File dir = new File(mobileRoot(c), "Media/Downloads");
+        if (!safePath(dir, mobileRoot(c))) return null;
         if (!dir.exists()) {
             dir.mkdirs();
             setContainerPerms(dir, true);
         }
-        return dir;
+        return dir.isDirectory() ? dir : null;
     }
 
     static File findDcimDir(Context c) {
         File dcim = new File(mobileRoot(c), "Media/DCIM");
-        return dcim.isDirectory() && isInside(dcim, mobileRoot(c)) ? dcim : null;
+        return dcim.isDirectory() && safePath(dcim, mobileRoot(c)) ? dcim : null;
     }
 
     static File findAppDocumentsDir(Context c, String bundleId) {
@@ -149,6 +179,7 @@ final class ContainerFiles {
         File dataRoot = new File(mobileRoot(c), "Containers/Data/Application");
         if (!isInside(dataDir, dataRoot)) return null;
         File docs = new File(dataDir, "Documents");
+        if (!safePath(docs, mobileRoot(c))) return null;
         if (!docs.exists()) {
             docs.mkdirs();
             setContainerPerms(docs, true);
@@ -157,6 +188,7 @@ final class ContainerFiles {
     }
 
     static List<Space> listSpaces(Context c) {
+        if (!runtimeReady(c)) return Collections.emptyList();
         List<Space> spaces = new ArrayList<>();
         File localStorage = findLocalStorageDir(c);
         if (localStorage != null) {
@@ -169,14 +201,8 @@ final class ContainerFiles {
                     false
             ));
         }
-        spaces.add(new Space(
-                "downloads",
-                c.getString(R.string.files_space_downloads),
-                "Media/Downloads",
-                ensureDownloadsDir(c),
-                null,
-                false
-        ));
+        Space downloads = resolveSpace(c, "downloads");
+        if (downloads != null) spaces.add(downloads);
         File dcim = findDcimDir(c);
         if (dcim != null) {
             spaces.add(new Space(
@@ -205,15 +231,16 @@ final class ContainerFiles {
     }
 
     static Space resolveSpace(Context c, String spaceId) {
-        if (spaceId == null || spaceId.isEmpty()) return null;
+        if (!runtimeReady(c) || spaceId == null || spaceId.isEmpty()) return null;
         if ("local_storage".equals(spaceId)) {
             File dir = findLocalStorageDir(c);
             return dir != null ? new Space(spaceId, c.getString(R.string.files_space_on_iphone),
                     "Files.app · File Provider Storage", dir, null, false) : null;
         }
         if ("downloads".equals(spaceId)) {
-            return new Space(spaceId, c.getString(R.string.files_space_downloads),
-                    "Media/Downloads", ensureDownloadsDir(c), null, false);
+            File dir = ensureDownloadsDir(c);
+            return dir == null ? null : new Space(spaceId, c.getString(R.string.files_space_downloads),
+                    "Media/Downloads", dir, null, false);
         }
         if ("dcim".equals(spaceId)) {
             File dir = findDcimDir(c);
@@ -271,18 +298,19 @@ final class ContainerFiles {
         String name = sanitizeName(desiredName);
         if (name == null) name = "file";
         File candidate = new File(dir, name);
-        if (!candidate.exists()) return candidate;
+        if (!Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)) return candidate;
         int dot = name.lastIndexOf('.');
         String base = dot > 0 ? name.substring(0, dot) : name;
         String ext = dot > 0 ? name.substring(dot) : "";
         for (int idx = 1; idx < 10000; idx++) {
             candidate = new File(dir, base + " (" + idx + ")" + ext);
-            if (!candidate.exists()) return candidate;
+            if (!Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)) return candidate;
         }
         return new File(dir, base + "_" + System.currentTimeMillis() + ext);
     }
 
     static File importFromUri(Context c, Uri srcUri, File targetDir) throws IOException {
+        requireRuntime(c);
         if (srcUri == null || targetDir == null || !targetDir.isDirectory()
                 || Files.isSymbolicLink(targetDir.toPath()) || !isInside(targetDir, mobileRoot(c))) {
             throw new IOException("Invalid target directory");
@@ -290,12 +318,7 @@ final class ContainerFiles {
         String displayName = queryDisplayName(c.getContentResolver(), srcUri);
         String cleanName = sanitizeName(displayName);
         if (cleanName == null) cleanName = "imported_file";
-        File dest = uniqueFile(targetDir, cleanName);
-        if (!isInside(dest, targetDir)) {
-            throw new IOException("Invalid destination path");
-        }
-        File part = new File(targetDir, ".ipabox-import." + System.nanoTime() + ".part");
-        boolean moved = false;
+        File part = File.createTempFile(".ipabox-import.", ".part", targetDir);
         try {
             try (InputStream in = c.getContentResolver().openInputStream(srcUri)) {
                 if (in == null) throw new IOException("Cannot open input URI");
@@ -304,14 +327,18 @@ final class ContainerFiles {
                 }
             }
             setContainerPerms(part, false);
-            if (!part.renameTo(dest)) {
-                throw new IOException("Failed to move imported file into place");
+            requireRuntime(c);
+            byte[] source = ImportCommit.path(part);
+            while (true) {
+                File dest = uniqueFile(targetDir, cleanName);
+                int error = ImportCommit.renameNoReplace(source, ImportCommit.path(dest));
+                if (error == 0) return dest;
+                if (error != android.system.OsConstants.EEXIST) {
+                    throw new IOException("Cannot publish imported file: " + android.system.Os.strerror(error));
+                }
             }
-            setContainerPerms(dest, false);
-            moved = true;
-            return dest;
         } finally {
-            if (!moved) part.delete();
+            Files.deleteIfExists(part.toPath());
         }
     }
 
@@ -430,12 +457,11 @@ final class ContainerFiles {
         return dest;
     }
 
-    static boolean deleteEntry(File target, File spaceRoot) throws IOException {
+    static void deleteEntry(File target, File spaceRoot) throws IOException {
         if (target == null || !target.exists() || target.equals(spaceRoot) || !isInside(target, spaceRoot)) {
             throw new IOException("Invalid delete target");
         }
         deleteRecursively(target);
-        return !target.exists();
     }
 
     static String mimeTypeForName(String name) {
@@ -476,14 +502,12 @@ final class ContainerFiles {
         out.flush();
     }
 
-    private static void deleteRecursively(File f) {
-        if (f == null || !f.exists()) return;
+    private static void deleteRecursively(File f) throws IOException {
         if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
             File[] children = f.listFiles();
-            if (children != null) {
-                for (File child : children) deleteRecursively(child);
-            }
+            if (children == null) throw new IOException("Cannot list " + f.getName());
+            for (File child : children) deleteRecursively(child);
         }
-        f.delete();
+        Files.delete(f.toPath());
     }
 }

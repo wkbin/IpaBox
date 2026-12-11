@@ -8,6 +8,8 @@ CC="$BIN/aarch64-linux-android29-clang"
 STRIP="$BIN/llvm-strip"
 OUT="build/native"
 mkdir -p "$OUT"
+"$BIN/aarch64-linux-android26-clang" -Os -Wall -Wextra -Werror -shared -fPIC -Wl,-z,max-page-size=16384 -s \
+  -o "$OUT/libipaboxfiles.so" app/jni/files.c
 
 "$CC" -O2 -Wall -Wextra -Werror -shared -fPIC -o "$OUT/libipaboxpanel.unstripped.so" app/jni/display.c \
   -landroid -lnativewindow -llog -ldl

@@ -18,6 +18,7 @@ def repack(
     lib_overrides = {
         "lib/arm64-v8a/libipaboxpanel.so": native_ipabox / "libipaboxpanel.so",
         "lib/arm64-v8a/libipaboxrelay.so": native_ipabox / "libipaboxrelay.so",
+        "lib/arm64-v8a/libipaboxfiles.so": native_ipabox / "libipaboxfiles.so",
         "lib/arm64-v8a/libgpuhost.so": native_gpu / "libgpuhost.so",
         "lib/arm64-v8a/libreims_vgpu.so": native_gpu / "libreims_vgpu.so",
         "lib/arm64-v8a/libreims_vgpu_compile.so": native_gpu / "libreims_vgpu_compile.so",
@@ -94,6 +95,7 @@ def repack(
         "lib/arm64-v8a/libfwprep.so",
         "lib/arm64-v8a/libipaboxpanel.so",
         "lib/arm64-v8a/libipaboxrelay.so",
+        "lib/arm64-v8a/libipaboxfiles.so",
         "lib/arm64-v8a/libgpuhost.so",
         "lib/arm64-v8a/libreims_vgpu.so",
         "lib/arm64-v8a/libreims_vgpu_compile.so",

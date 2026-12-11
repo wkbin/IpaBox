@@ -14,7 +14,7 @@ $NativeDir = Join-Path $Root "build\native"
 $TaskName = if ($BuildType -eq "release") { ":app:assembleRelease" } else { ":app:assembleDebug" }
 $OutApk = Join-Path $Root ("build\apk\IpaBox-v0.5.4-" + $BuildType + ".apk")
 
-if (!(Test-Path "$NativeDir\libipaboxpanel.so") -or !(Test-Path "$NativeDir\libipaboxrelay.so")) {
+if (!(Test-Path "$NativeDir\libipaboxpanel.so") -or !(Test-Path "$NativeDir\libipaboxrelay.so") -or !(Test-Path "$NativeDir\libipaboxfiles.so")) {
     throw "Missing build/native/*.so; run scripts/build-native.sh in WSL first."
 }
 if (!(Test-Path $UpstreamApk)) { throw "Missing UpstreamApk: $UpstreamApk" }

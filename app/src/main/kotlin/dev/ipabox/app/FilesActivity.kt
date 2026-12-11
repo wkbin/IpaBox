@@ -71,6 +71,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -145,19 +146,35 @@ private fun FilesScreen(
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<ContainerFiles.Entry?>(null) }
     var deleteTarget by remember { mutableStateOf<ContainerFiles.Entry?>(null) }
-    var pendingSaveAsFile by remember { mutableStateOf<File?>(null) }
+    var savedDirectory by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingImportDir by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingExportFile by rememberSaveable { mutableStateOf<String?>(null) }
 
-    fun currentDocId(space: ContainerFiles.Space, dir: File): String {
+    fun currentDocId(space: ContainerFiles.Space, file: File): String {
         val base = "space/" + Uri.encode(space.id)
-        val rootCanon = runCatching { space.dir.canonicalPath }.getOrNull() ?: return base
-        val dirCanon = runCatching { dir.canonicalPath }.getOrNull() ?: return base
-        if (dirCanon == rootCanon) return base
-        if (!dirCanon.startsWith(rootCanon + File.separator)) return base
-        val rel = dirCanon.substring(rootCanon.length + 1).replace(File.separatorChar, '/')
-        return "$base/$rel"
+        val rel = file.relativeTo(space.dir).invariantSeparatorsPath
+        return if (rel.isEmpty()) base else "$base/$rel"
+    }
+
+    fun showDirectory(space: ContainerFiles.Space, dir: File) {
+        savedDirectory = currentDocId(space, dir)
+        currentSpace = space
+        currentDir = dir
     }
 
     LaunchedEffect(targetBundleId, refreshTick) {
+        val saved = savedDirectory
+        if (currentSpace == null && saved != null) {
+            val doc = withContext(Dispatchers.IO) {
+                runCatching { ContainerDocumentsProvider.resolveDoc(appContext, saved) }.getOrNull()
+            }
+            if (doc != null && doc.file.isDirectory) {
+                showDirectory(doc.space, doc.file)
+                spacesLoading = false
+                return@LaunchedEffect
+            }
+            savedDirectory = null
+        }
         if (!targetBundleId.isNullOrEmpty()) {
             if (currentSpace == null) {
                 spacesLoading = true
@@ -167,8 +184,7 @@ private fun FilesScreen(
                 spacesLoading = false
                 if (resolved != null) {
                     missingAppContainer = false
-                    currentSpace = resolved
-                    currentDir = resolved.dir
+                    showDirectory(resolved, resolved.dir)
                 } else {
                     missingAppContainer = true
                 }
@@ -207,13 +223,14 @@ private fun FilesScreen(
         if (!atSpaceRoot) {
             val parent = dir.parentFile
             if (parent != null && ContainerFiles.isInside(parent, space.dir)) {
-                currentDir = parent
+                showDirectory(space, parent)
                 return
             }
         }
         if (!targetBundleId.isNullOrEmpty()) {
             onFinish()
         } else {
+            savedDirectory = null
             currentSpace = null
             currentDir = null
             entries = emptyList()
@@ -226,12 +243,17 @@ private fun FilesScreen(
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
-        val space = currentSpace ?: return@rememberLauncherForActivityResult
-        val dir = currentDir ?: return@rememberLauncherForActivityResult
+        val target = pendingImportDir
+        pendingImportDir = null
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
             val (okCount, failCount) = withContext(Dispatchers.IO) {
+                val doc = runCatching {
+                    ContainerDocumentsProvider.resolveDoc(appContext, target)
+                }.getOrNull()
+                if (doc == null || doc.file?.isDirectory != true) return@withContext 0 to uris.size
+                val dir = doc.file
                 var ok = 0
                 var fail = 0
                 for (uri in uris) {
@@ -243,7 +265,7 @@ private fun FilesScreen(
                     }
                 }
                 if (ok > 0) {
-                    ContainerDocumentsProvider.notifyParentChanged(appContext, currentDocId(space, dir))
+                    ContainerDocumentsProvider.notifyParentChanged(appContext, target)
                 }
                 ok to fail
             }
@@ -266,16 +288,22 @@ private fun FilesScreen(
         }
     }
 
+    fun pickImportFiles() {
+        pendingImportDir = savedDirectory ?: return
+        importLauncher.launch(arrayOf("*/*"))
+    }
+
     val saveAsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*"),
     ) { destUri ->
-        val src = pendingSaveAsFile
-        pendingSaveAsFile = null
-        if (src == null || destUri == null) return@rememberLauncherForActivityResult
+        val source = pendingExportFile
+        pendingExportFile = null
+        if (destUri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
             val error = withContext(Dispatchers.IO) {
                 try {
+                    val src = ContainerDocumentsProvider.resolveDoc(appContext, source).file
                     ContainerFiles.exportToUri(appContext, src, destUri)
                     null
                 } catch (e: Exception) {
@@ -286,7 +314,7 @@ private fun FilesScreen(
             Toast.makeText(
                 context,
                 if (error == null) {
-                    context.getString(R.string.files_exported_to, src.name)
+                    context.getString(R.string.files_exported_to, source?.substringAfterLast('/'))
                 } else {
                     context.getString(R.string.files_export_failed, error)
                 },
@@ -360,7 +388,7 @@ private fun FilesScreen(
                             )
                         }
                         IconButton(
-                            onClick = { importLauncher.launch(arrayOf("*/*")) },
+                            onClick = { pickImportFiles() },
                             enabled = !busy,
                         ) {
                             Icon(
@@ -458,8 +486,7 @@ private fun FilesScreen(
                                 SpaceRowCard(
                                     item = item,
                                     onClick = {
-                                        currentSpace = item.space
-                                        currentDir = item.space.dir
+                                        showDirectory(item.space, item.space.dir)
                                     },
                                 )
                             }
@@ -480,8 +507,7 @@ private fun FilesScreen(
                                 SpaceRowCard(
                                     item = item,
                                     onClick = {
-                                        currentSpace = item.space
-                                        currentDir = item.space.dir
+                                        showDirectory(item.space, item.space.dir)
                                     },
                                 )
                             }
@@ -556,7 +582,7 @@ private fun FilesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             FilledTonalButton(
-                                onClick = { importLauncher.launch(arrayOf("*/*")) },
+                                onClick = { pickImportFiles() },
                                 enabled = !busy,
                             ) {
                                 Icon(
@@ -576,7 +602,7 @@ private fun FilesScreen(
                                 entry = entry,
                                 onClick = {
                                     if (entry.directory) {
-                                        currentDir = entry.file
+                                        showDirectory(space, entry.file)
                                     } else {
                                         selectedEntry = entry
                                     }
@@ -595,6 +621,7 @@ private fun FilesScreen(
     }
 
     selectedEntry?.let { entry ->
+        val space = currentSpace ?: return@let
         AlertDialog(
             onDismissRequest = { selectedEntry = null },
             title = {
@@ -635,7 +662,7 @@ private fun FilesScreen(
                                         ).show()
                                     }.onFailure { err ->
                                         if (err is UnsupportedOperationException) {
-                                            pendingSaveAsFile = entry.file
+                                            pendingExportFile = currentDocId(space, entry.file)
                                             saveAsLauncher.launch(entry.name)
                                         } else {
                                             Toast.makeText(
@@ -663,7 +690,7 @@ private fun FilesScreen(
                         FilledTonalButton(
                             onClick = {
                                 selectedEntry = null
-                                pendingSaveAsFile = entry.file
+                                pendingExportFile = currentDocId(space, entry.file)
                                 saveAsLauncher.launch(entry.name)
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -770,6 +797,7 @@ private fun FilesScreen(
                             scope.launch {
                                 val error = withContext(Dispatchers.IO) {
                                     try {
+                                        ContainerFiles.requireRuntime(appContext)
                                         ContainerFiles.createFolder(dir, space.dir, name)
                                         ContainerDocumentsProvider.notifyParentChanged(
                                             appContext,
@@ -829,6 +857,7 @@ private fun FilesScreen(
                             scope.launch {
                                 val error = withContext(Dispatchers.IO) {
                                     try {
+                                        ContainerFiles.requireRuntime(appContext)
                                         ContainerFiles.renameEntry(entry.file, space.dir, nextName)
                                         ContainerDocumentsProvider.notifyParentChanged(
                                             appContext,
@@ -879,24 +908,25 @@ private fun FilesScreen(
                             scope.launch {
                                 val error = withContext(Dispatchers.IO) {
                                     try {
+                                        ContainerFiles.requireRuntime(appContext)
                                         ContainerFiles.deleteEntry(entry.file, space.dir)
+                                        null
+                                    } catch (e: Exception) {
+                                        e.message ?: "error"
+                                    } finally {
                                         ContainerDocumentsProvider.notifyParentChanged(
                                             appContext,
                                             currentDocId(space, dir),
                                         )
-                                        null
-                                    } catch (e: Exception) {
-                                        e.message ?: "error"
                                     }
                                 }
+                                refreshTick++
                                 if (error != null) {
                                     Toast.makeText(
                                         context,
                                         context.getString(R.string.files_action_failed, error),
                                         Toast.LENGTH_LONG,
                                     ).show()
-                                } else {
-                                    refreshTick++
                                 }
                             }
                         }

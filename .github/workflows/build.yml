@@ -20,6 +20,7 @@ jobs:
           path: build/guest/ipabox-daemon
 
   native-and-check:
+    needs: daemon
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +34,7 @@ jobs:
       - name: Setup Android NDK r29 and SDK 37
         run: |
           SDK="$ANDROID_HOME"
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" >/dev/null
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;29.0.14206865" >/dev/null
       - name: Build Android JNI libs
         run: |
           ANDROID_NDK="$ANDROID_HOME/ndk/29.0.14206865" bash scripts/build-native.sh
@@ -67,6 +68,23 @@ jobs:
         run: |
           python3 tests/test_dev_bridge_cli.py
           python3 tests/test_codesign_macho.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: ipabox-daemon
+          path: build/guest
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.1'
+      - name: Assemble debug APK with pinned runtime assets
+        run: |
+          apk="$PWD/build/ci/runtime.apk"
+          curl --fail --location --retry 3 -o "$apk" https://github.com/wkbin/IpaBox/releases/download/v0.5.9/IpaBox-v0.5.9-release.apk
+          echo "403691a2620ee1b754c408df4e099af7d4a68e3c0b71c34e282394026d384508  $apk" | sha256sum --check
+          mkdir -p build/gpu-native-v050
+          unzip -j "$apk" 'lib/arm64-v8a/libgpuhost.so' 'lib/arm64-v8a/libreims_vgpu*.so' -d build/gpu-native-v050
+          # The release also contains app-owned assets and generated ART profiles.
+          zip -qd "$apk" assets/dev-console.html 'assets/dexopt/*' assets/tools/ipabox-dev assets/daemon/ipabox-daemon
+          gradle :app:assembleDebug "-Pipabox.upstreamApk=$apk"
       - uses: actions/upload-artifact@v4
         with:
           name: ipabox-native-arm64

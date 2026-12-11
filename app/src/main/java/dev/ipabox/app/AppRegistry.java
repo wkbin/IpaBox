@@ -5,6 +5,7 @@ package dev.ipabox.app;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.util.LruCache;
 
 import java.io.File;
 import java.io.IOException;
@@ -17,7 +18,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Scans installed user IPA apps (MCM bundle containers) and core system apps from the container root.
@@ -36,8 +36,11 @@ final class AppRegistry {
             "com.apple.mobilecal"
     );
     private static final Set<String> PREFERRED_SYSTEM_SET = new HashSet<>(PREFERRED_SYSTEM_APPS);
-    private static final Object NO_ICON = new Object();
-    private static final ConcurrentHashMap<String, Object> ICON_CACHE = new ConcurrentHashMap<>();
+    private static final LruCache<String, AppInfo> APP_CACHE = new LruCache<String, AppInfo>(8 << 20) {
+        @Override protected int sizeOf(String key, AppInfo info) {
+            return 512 + (info.icon == null ? 0 : info.icon.getAllocationByteCount());
+        }
+    };
 
     static final class AppInfo {
         final String bundleId;
@@ -301,24 +304,28 @@ final class AppRegistry {
     static StorageStats computeStorageStats(Context c) {
         File home = Kernel.home(c);
         File root = new File(home, "root");
-        long apps = dirSize(new File(root, "private/var/containers/Bundle/Application"));
-        long data = dirSize(new File(root, "private/var/mobile/Containers/Data/Application"));
-        long totalRoot = dirSize(root);
-        long runtime = Math.max(0L, totalRoot - apps - data);
+        File appsDir = new File(root, "private/var/containers/Bundle/Application");
+        File dataDir = new File(root, "private/var/mobile/Containers/Data/Application");
+        Set<File> counted = new HashSet<>(Arrays.asList(appsDir, dataDir));
+        long apps = dirSize(appsDir);
+        long data = dirSize(dataDir);
 
         long cache = 0L;
         File inbox = new File(root, "private/var/mobile/Media/iDroidInbox");
         File[] inboxFiles = inbox.listFiles();
         if (inboxFiles != null) {
             for (File f : inboxFiles) {
-                if (f.getName().endsWith(".part")) cache += dirSize(f);
+                if (f.getName().endsWith(".part")) {
+                    counted.add(f);
+                    cache += dirSize(f);
+                }
             }
         }
         for (String name : new String[] {"gpu-cache", "reims-cache", "shader-cache", "vk-pipeline-cache", "ikernel.log", "gpu-host.log"}) {
             File f = new File(home, name);
             if (f.exists()) cache += dirSize(f);
         }
-        return new StorageStats(runtime, apps, data, cache);
+        return new StorageStats(dirSize(root, counted), apps, data, cache);
     }
 
     private static boolean hasCanonicalParent(File child, File expectedParent) {
@@ -331,12 +338,17 @@ final class AppRegistry {
     }
 
     private static long dirSize(File f) {
+        return dirSize(f, Collections.emptySet());
+    }
+
+    private static long dirSize(File f, Set<File> excluded) {
+        if (excluded.contains(f)) return 0L;
         if (f == null || !f.exists() || Files.isSymbolicLink(f.toPath())) return 0L;
         if (f.isFile()) return f.length();
         File[] children = f.listFiles();
         if (children == null) return 0L;
         long total = 0L;
-        for (File child : children) total += dirSize(child);
+        for (File child : children) total += dirSize(child, excluded);
         return total;
     }
 
@@ -365,6 +377,11 @@ final class AppRegistry {
     private static AppInfo readApp(File appDir, File containerDir, boolean system, Set<String> allowedBundleIds) {
         File plist = new File(appDir, "Info.plist");
         if (!plist.isFile()) return null;
+        String cacheKey = appDir.getPath() + ":" + plist.lastModified() + ":" + plist.length();
+        AppInfo cached = APP_CACHE.get(cacheKey);
+        if (cached != null) {
+            return allowedBundleIds == null || allowedBundleIds.contains(cached.bundleId) ? cached : null;
+        }
         try {
             Map<String, Object> map = BinaryPlist.parse(plist);
             String bundleId = BinaryPlist.getString(map, "CFBundleIdentifier");
@@ -376,18 +393,10 @@ final class AppRegistry {
             String version = BinaryPlist.getString(map, "CFBundleShortVersionString");
             if (version == null || version.isEmpty()) version = BinaryPlist.getString(map, "CFBundleVersion");
             if (version == null) version = "";
-            String cacheKey = appDir.getPath() + ":" + plist.lastModified();
-            Object cached = ICON_CACHE.get(cacheKey);
-            Bitmap icon;
-            if (cached instanceof Bitmap) {
-                icon = (Bitmap) cached;
-            } else if (cached == NO_ICON) {
-                icon = null;
-            } else {
-                icon = loadIcon(appDir, BinaryPlist.getIconNames(map));
-                ICON_CACHE.put(cacheKey, icon != null ? icon : NO_ICON);
-            }
-            return new AppInfo(bundleId, displayName, version, appDir, containerDir, icon, system);
+            Bitmap icon = loadIcon(appDir, BinaryPlist.getIconNames(map));
+            AppInfo info = new AppInfo(bundleId, displayName, version, appDir, containerDir, icon, system);
+            APP_CACHE.put(cacheKey, info);
+            return info;
         } catch (IOException | RuntimeException e) {
             return null;
         }

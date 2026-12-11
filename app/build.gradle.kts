@@ -180,7 +180,7 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
             }
         }
 
-        listOf("libipaboxpanel.so", "libipaboxrelay.so").forEach { lib ->
+        listOf("libipaboxpanel.so", "libipaboxrelay.so", "libipaboxfiles.so").forEach { lib ->
             val src = File(ipaboxNativeDir, lib)
             if (!src.isFile) throw GradleException("Missing IpaBox native lib: ${src.absolutePath}")
             src.copyTo(File(jniArm64, lib), overwrite = true)
@@ -222,6 +222,7 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
             File(jniArm64, "libgsl_alloc_hook.so"),
             File(jniArm64, "libipaboxpanel.so"),
             File(jniArm64, "libipaboxrelay.so"),
+            File(jniArm64, "libipaboxfiles.so"),
             File(jniArm64, "libgpuhost.so"),
             File(jniArm64, "libreims_vgpu.so"),
             File(jniArm64, "libreims_vgpu_compile.so"),
