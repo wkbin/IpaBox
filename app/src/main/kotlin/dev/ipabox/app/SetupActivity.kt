@@ -714,10 +714,14 @@ private fun DeviceStepContent(onRetry: () -> Unit) {
 
     val kernelOk = Setup.kernelOk(cpu.pauth)
     val shortRelease = Setup.kernelRelease().split("-")[0]
+    val kernelDetail = when {
+        kernelOk -> stringResource(R.string.device_kernel_ok, shortRelease)
+        cpu.pauth == true -> stringResource(R.string.device_kernel_bad_pac)
+        else -> stringResource(R.string.device_kernel_bad, shortRelease, "5.${Setup.kernelMinor(cpu.pauth)}")
+    }
     StatusCheckRow(
         label = stringResource(R.string.device_kernel),
-        detail = if (kernelOk) stringResource(R.string.device_kernel_ok, shortRelease)
-        else stringResource(R.string.device_kernel_bad, shortRelease, "5.${Setup.kernelMinor(cpu.pauth)}"),
+        detail = kernelDetail,
         tone = if (kernelOk) CheckTone.OK else CheckTone.ERROR,
     )
 

@@ -9,6 +9,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.os.StatFs;
 import android.provider.Settings;
+import android.system.ErrnoException;
 import android.system.Os;
 
 import java.io.BufferedReader;
@@ -68,9 +69,9 @@ final class Setup {
     static final class CpuCheck {
         final String missingRequired;
         final String emulated;
-        final boolean pauth;
+        final Boolean pauth;
 
-        CpuCheck(String missingRequired, String emulated, boolean pauth) {
+        CpuCheck(String missingRequired, String emulated, Boolean pauth) {
             this.missingRequired = missingRequired;
             this.emulated = emulated;
             this.pauth = pauth;
@@ -89,9 +90,9 @@ final class Setup {
                 break;
             }
         } catch (IOException e) {
-            return new CpuCheck(null, null, true);
+            return new CpuCheck(null, null, null);
         }
-        if (have.isEmpty()) return new CpuCheck(null, null, true);
+        if (have.isEmpty()) return new CpuCheck(null, null, null);
         return new CpuCheck(missingFeatures(have, CPU_REQUIRED), missingFeatures(have, CPU_EMULATED),
                 have.contains("paca"));
     }
@@ -107,15 +108,25 @@ final class Setup {
         return Os.uname().release;
     }
 
-    static int kernelMinor(boolean pauth) {
-        return pauth ? 13 : 10;
+    static int kernelMinor(Boolean pauth) {
+        return Boolean.FALSE.equals(pauth) ? 10 : 13;
     }
 
-    static boolean kernelOk(boolean pauth) {
+    static boolean kernelOk(Boolean pauth) {
+        if (Boolean.FALSE.equals(pauth)) return kernelVersionOk(kernelMinor(false));
+        try {
+            Os.prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0, 0, 0, 0);
+            return true;
+        } catch (ErrnoException e) {
+            return pauth == null && kernelVersionOk(kernelMinor(true));
+        }
+    }
+
+    private static boolean kernelVersionOk(int minor) {
         String[] v = kernelRelease().split("[.-]");
         try {
-            int major = Integer.parseInt(v[0]), minor = Integer.parseInt(v[1]);
-            return major > 5 || (major == 5 && minor >= kernelMinor(pauth));
+            int major = Integer.parseInt(v[0]), vminor = Integer.parseInt(v[1]);
+            return major > 5 || (major == 5 && vminor >= minor);
         } catch (RuntimeException e) {
             return true;
         }

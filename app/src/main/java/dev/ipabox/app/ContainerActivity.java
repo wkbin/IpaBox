@@ -44,6 +44,7 @@ public final class ContainerActivity extends Activity {
     private PanelLink link;
     private AudioLink sound;
     private VolumeLink volume;
+    private CameraLink camera;
     private android.media.AudioManager audio;
     private int maxVolume = 1;
     private float guestVolume = -1f;
@@ -396,6 +397,19 @@ public final class ContainerActivity extends Activity {
             audio.registerAudioDeviceCallback(deviceCallback, volumeHandler);
             volumeHandler.postDelayed(volumePoll, 1000L);
         }
+        try {
+            camera = new CameraLink(this);
+        } catch (java.io.IOException e) {
+            Log.w("IpaBoxCamera", "Cannot serve camera", e);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request == CameraLink.REQUEST && camera != null) {
+            camera.permissionResult(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        }
     }
 
     private void watchBoot(android.content.Context app) {
@@ -476,6 +490,10 @@ public final class ContainerActivity extends Activity {
         sound.stop();
         link.stop();
         homeReady.stop();
+        if (camera != null) {
+            camera.close();
+            camera = null;
+        }
         link = new PanelLink(panel);
         panel.setLink(link);
         super.onStop();

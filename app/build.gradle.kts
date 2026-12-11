@@ -36,8 +36,8 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 15
-        versionName = "0.5.2"
+        versionCode = 16
+        versionName = "0.5.3"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -93,7 +93,7 @@ android {
 }
 
 val upstreamApkProp = providers.gradleProperty("ipabox.upstreamApk")
-    .orElse(rootProject.layout.projectDirectory.file("build/upstream/iDroid-b3ab055.apk").asFile.absolutePath)
+    .orElse(rootProject.layout.projectDirectory.file("build/upstream/iDroid-35aa1b3.apk").asFile.absolutePath)
 val gpuNativeDirProp = providers.gradleProperty("ipabox.gpuNativeDir")
     .orElse(rootProject.layout.projectDirectory.dir("build/gpu-native-v050").asFile.absolutePath)
 val ipaboxNativeDirProp = providers.gradleProperty("ipabox.nativeDir")
@@ -136,6 +136,16 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
         val jniArm64 = File(outRoot, "jniLibs/arm64-v8a").apply { mkdirs() }
         val assetsRoot = File(outRoot, "assets").apply { mkdirs() }
 
+        val upstreamLibs = setOf(
+            "libikernel.so",
+            "libfwprep.so",
+            "libvulkan_freedreno.so",
+            "libidroid_vulkan.so",
+            "libhook_impl.so",
+            "libmain_hook.so",
+            "libfile_redirect_hook.so",
+            "libgsl_alloc_hook.so",
+        )
         val assetCanon = assetsRoot.canonicalPath + File.separator
         ZipFile(upstreamApk).use { zip ->
             val entries = zip.entries()
@@ -144,14 +154,12 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
                 if (entry.isDirectory) continue
                 val name = entry.name
                 when {
-                    name == "lib/arm64-v8a/libikernel.so" -> {
-                        zip.getInputStream(entry).use { input ->
-                            File(jniArm64, "libikernel.so").outputStream().use { input.copyTo(it) }
-                        }
-                    }
-                    name == "lib/arm64-v8a/libfwprep.so" -> {
-                        zip.getInputStream(entry).use { input ->
-                            File(jniArm64, "libfwprep.so").outputStream().use { input.copyTo(it) }
+                    name.startsWith("lib/arm64-v8a/") -> {
+                        val libName = name.removePrefix("lib/arm64-v8a/")
+                        if (libName in upstreamLibs) {
+                            zip.getInputStream(entry).use { input ->
+                                File(jniArm64, libName).outputStream().use { input.copyTo(it) }
+                            }
                         }
                     }
                     name.startsWith("assets/") -> {
@@ -205,11 +213,18 @@ val stageRuntimeBinaries = tasks.register("stageRuntimeBinaries") {
         val requiredFiles = listOf(
             File(jniArm64, "libikernel.so"),
             File(jniArm64, "libfwprep.so"),
+            File(jniArm64, "libvulkan_freedreno.so"),
+            File(jniArm64, "libidroid_vulkan.so"),
+            File(jniArm64, "libhook_impl.so"),
+            File(jniArm64, "libmain_hook.so"),
+            File(jniArm64, "libfile_redirect_hook.so"),
+            File(jniArm64, "libgsl_alloc_hook.so"),
             File(jniArm64, "libipaboxpanel.so"),
             File(jniArm64, "libipaboxrelay.so"),
             File(jniArm64, "libgpuhost.so"),
             File(jniArm64, "libreims_vgpu.so"),
             File(jniArm64, "libreims_vgpu_compile.so"),
+            File(assetsRoot, "camera/ISP.mediacapture"),
             File(assetsRoot, "gpu/reims-graphics.bundle/reims-graphics"),
             File(assetsRoot, "audio/iDroidAudio.driver/iDroidAudio"),
             File(assetsRoot, "daemons/idroid-dns"),

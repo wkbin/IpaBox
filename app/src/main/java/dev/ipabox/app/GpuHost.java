@@ -25,7 +25,7 @@ import java.util.zip.ZipFile;
 
 /**
  * Hardware Vulkan GPU host launcher (libgpuhost.so + libreims_vgpu.so + libreims_vgpu_compile.so)
- * using isolated IpaBox sockets and Mali-G925 / 120 Hz options.
+ * using isolated IpaBox sockets, Mali-G925 / Adreno Turnip fallback, and 120 Hz options.
  */
 final class GpuHost {
     private static final String TAG = "IpaBox";
@@ -33,6 +33,9 @@ final class GpuHost {
     private static final String BUNDLE = "assets/gpu/reims-graphics.bundle/";
     static final String HOST = "libgpuhost.so";
     static final String[] PROGRAMS = {HOST, "libreims_vgpu_compile.so", "libipaboxrelay.so"};
+    static final String TURNIP = "libvulkan_freedreno.so";
+    private static final String SHIM = "libidroid_vulkan.so";
+    private static final String DRIVER = "gpu-driver";
 
     private GpuHost() { }
 
@@ -46,29 +49,24 @@ final class GpuHost {
         try {
             installBundle(c, new File(home, "root/System/Library/Extensions/reims-graphics.bundle"));
             log.delete();
-            List<String> cmd = new ArrayList<>();
-            cmd.add(host.getPath());
-            List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
-            if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
-            Collections.addAll(cmd, "--display", libs + "/libipaboxrelay.so", SOCKET);
-            ProcessBuilder b = new ProcessBuilder(cmd)
-                    .directory(dir)
-                    .redirectErrorStream(true)
-                    .redirectOutput(log);
-            b.environment().put("HOME", dir.getPath());
-            b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
-            long from = log.length();
-            Process p = b.start();
-            for (int i = 0; i < 150; i++) {
-                boolean said = says(log, from, "gpu-host: listening on " + SOCKET + "\n");
-                if (!p.isAlive()) break;
-                if (said) {
-                    Log.i(TAG, "GPU host is up");
-                    return options(c);
+            for (boolean turnip : drivers(c, home)) {
+                List<String> cmd = new ArrayList<>();
+                cmd.add(host.getPath());
+                cmd.addAll(driver(c, turnip));
+                List<String> flags = Kernel.lines(new File(home, "gpu-host.args"));
+                if (flags.isEmpty()) cmd.add("-v"); else cmd.addAll(flags);
+                Collections.addAll(cmd, "--display", libs + "/libipaboxrelay.so", SOCKET);
+                long from = log.length();
+                Process p = launch(cmd, dir, log);
+                if (listens(p, log, from, SOCKET)) {
+                    Log.i(TAG, "GPU host is up (" + (turnip ? "Turnip" : "system driver") + ")");
+                    remember(c, home, turnip);
+                    return options(c, home);
                 }
-                Thread.sleep(100);
+                boolean ended = end(p);
+                Log.w(TAG, "GPU host failed to start with " + (turnip ? "Turnip" : "system driver"));
+                if (!ended) break;
             }
-            end(p);
             Log.w(TAG, "GPU host failed to start; falling back to CPU");
         } catch (IOException | InterruptedException e) {
             Log.w(TAG, "GPU host error; falling back to CPU", e);
@@ -81,37 +79,69 @@ final class GpuHost {
     static Probe probe(Context c) {
         File host = new File(c.getApplicationInfo().nativeLibraryDir, HOST);
         if (!host.exists()) return Probe.NO_HOST;
-        File dir = new File(Kernel.home(c), "gpu"), log = new File(Kernel.home(c), "gpu-probe.log");
+        File home = Kernel.home(c);
+        File dir = new File(home, "gpu"), log = new File(home, "gpu-probe.log");
         new File(dir, "tmp").mkdirs();
         log.delete();
-        Process p = null;
         try {
-            long from = log.length();
-            ProcessBuilder b = new ProcessBuilder(host.getPath(), "-v", SOCKET + "-probe")
-                    .directory(dir)
-                    .redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
-            b.environment().put("HOME", dir.getPath());
-            b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
-            p = b.start();
-            boolean up = false;
-            for (int i = 0; i < 150; i++) {
-                boolean said = says(log, from, "gpu-host: listening on " + SOCKET + "-probe\n");
-                if (!p.isAlive()) break;
-                if (said) {
-                    up = true;
-                    break;
+            for (boolean turnip : drivers(c, null)) {
+                List<String> cmd = new ArrayList<>();
+                cmd.add(host.getPath());
+                cmd.addAll(driver(c, turnip));
+                Collections.addAll(cmd, "-v", SOCKET + "-probe");
+                long from = log.length();
+                Process p = launch(cmd, dir, log);
+                boolean up = listens(p, log, from, SOCKET + "-probe");
+                boolean ended = end(p);
+                if (up) {
+                    remember(c, home, turnip);
+                    return Probe.YES;
                 }
-                Thread.sleep(100);
+                if (!ended) break;
             }
-            end(p);
-            p = null;
-            return up ? Probe.YES : Probe.REFUSED;
+            Log.w(TAG, "GPU probe failed (files/gpu-probe.log)");
         } catch (IOException | InterruptedException e) {
-            return Probe.REFUSED;
-        } finally {
-            if (p != null) p.destroyForcibly();
+            Log.w(TAG, "GPU probe error", e);
         }
+        return Probe.REFUSED;
+    }
+
+    private static List<Boolean> drivers(Context c, File home) {
+        File libs = new File(c.getApplicationInfo().nativeLibraryDir);
+        boolean carried = new File(libs, TURNIP).exists() && new File(libs, SHIM).exists();
+        boolean last = carried && home != null
+                && Kernel.lines(new File(home, DRIVER)).equals(Arrays.asList("turnip", stamp(c)));
+        List<Boolean> order = new ArrayList<>();
+        order.add(last);
+        if (carried) order.add(!last);
+        return order;
+    }
+
+    private static List<String> driver(Context c, boolean turnip) {
+        List<String> o = new ArrayList<>();
+        if (!turnip) return o;
+        Collections.addAll(o, "--env", "TU_DEBUG=noubwc", "--driver", c.getApplicationInfo().nativeLibraryDir);
+        return o;
+    }
+
+    private static void remember(Context c, File home, boolean turnip) {
+        if (home == null) return;
+        String record = (turnip ? "turnip" : "system") + "\n" + stamp(c) + "\n";
+        try (OutputStream out = new FileOutputStream(new File(home, DRIVER))) {
+            out.write(record.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            Log.w(TAG, "cannot record GPU driver", e);
+        }
+    }
+
+    private static String stamp(Context c) {
+        long installed = 0;
+        try {
+            installed = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            Log.w(TAG, "no package info", e);
+        }
+        return installed + " " + android.os.Build.FINGERPRINT;
     }
 
     private static boolean end(Process p) throws InterruptedException {
@@ -121,9 +151,36 @@ final class GpuHost {
         return p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS);
     }
 
-    private static List<String> options(Context c) {
+    private static Process launch(List<String> cmd, File dir, File log) throws IOException {
+        ProcessBuilder b = new ProcessBuilder(cmd)
+                .directory(dir)
+                .redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
+        b.environment().put("HOME", dir.getPath());
+        b.environment().put("TMPDIR", new File(dir, "tmp").getPath());
+        return b.start();
+    }
+
+    private static boolean listens(Process p, File log, long from, String socket)
+            throws InterruptedException {
+        String ready = "gpu-host: listening on " + socket + "\n";
+        for (int i = 0; i < 150; i++) {
+            boolean said = says(log, from, ready);
+            if (!p.isAlive()) return false;
+            if (said) return true;
+            Thread.sleep(100);
+        }
+        return false;
+    }
+
+    private static List<String> options(Context c, File home) {
         List<String> o = new ArrayList<>();
-        Collections.addAll(o, "--gpu", SOCKET, "--gpu-not", "cameracaptured",
+        Collections.addAll(o, "--gpu", SOCKET);
+        File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
+        if (!cameraProvider.isFile()) {
+            Collections.addAll(o, "--gpu-not", "cameracaptured");
+        }
+        Collections.addAll(o,
                 "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
                 "--guest-env", "RB_DISABLE_GPU=1",

@@ -74,6 +74,7 @@ final class AppRegistry {
                 "com.apple.mobilesafari",
                 "com.apple.DocumentsApp",
                 "com.apple.mobileslideshow",
+                "com.apple.camera",
                 "com.apple.mobilenotes",
                 "com.apple.mobiletimer",
                 "com.apple.calculator",
@@ -100,6 +101,7 @@ final class AppRegistry {
             case "com.apple.mobilesafari": resId = R.string.sys_app_safari; break;
             case "com.apple.DocumentsApp": resId = R.string.sys_app_files; break;
             case "com.apple.mobileslideshow": resId = R.string.sys_app_photos; break;
+            case "com.apple.camera": resId = R.string.sys_app_camera; break;
             case "com.apple.mobilenotes": resId = R.string.sys_app_notes; break;
             case "com.apple.mobiletimer": resId = R.string.sys_app_clock; break;
             case "com.apple.calculator": resId = R.string.sys_app_calculator; break;

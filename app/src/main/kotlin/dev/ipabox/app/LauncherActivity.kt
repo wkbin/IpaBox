@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -1301,6 +1302,7 @@ private fun systemToolVectorIcon(bundleId: String): ImageVector? = when (bundleI
     "com.apple.mobilesafari" -> Icons.Outlined.Language
     "com.apple.DocumentsApp" -> Icons.Outlined.Folder
     "com.apple.mobileslideshow" -> Icons.Outlined.PhotoLibrary
+    "com.apple.camera" -> Icons.Outlined.PhotoCamera
     "com.apple.mobilenotes" -> Icons.Outlined.EditNote
     "com.apple.mobiletimer" -> Icons.Outlined.Schedule
     "com.apple.calculator" -> Icons.Outlined.Calculate
