@@ -338,4 +338,10 @@
     <string name="section_hint_long_press">Long-press to manage</string>
     <string name="btn_install_url_short">URL / QR</string>
     <string name="btn_stop_short">Stop</string>
+    <string name="settings_appearance_group">Appearance</string>
+    <string name="settings_theme_title">Theme</string>
+    <string name="settings_theme_detail">Switch between light, dark, or follow system</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
 </resources>

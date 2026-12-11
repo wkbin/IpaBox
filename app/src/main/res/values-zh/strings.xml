@@ -338,4 +338,10 @@
     <string name="section_hint_long_press">长按管理</string>
     <string name="btn_install_url_short">链接 / 扫码</string>
     <string name="btn_stop_short">停止</string>
+    <string name="settings_appearance_group">外观</string>
+    <string name="settings_theme_title">应用主题</string>
+    <string name="settings_theme_detail">支持浅色、深色模式或跟随系统自动切换</string>
+    <string name="theme_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
 </resources>

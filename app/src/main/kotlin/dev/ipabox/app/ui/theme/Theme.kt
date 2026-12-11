@@ -2,6 +2,8 @@
 
 package dev.ipabox.app.ui.theme
 
+import android.app.Activity
+import android.content.Context
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Html
@@ -20,15 +22,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import dev.ipabox.app.ContainerSettings
 
 @Immutable
 data class IpaBoxStatusColors(
@@ -126,21 +133,55 @@ object IpaBoxThemeTokens {
         get() = LocalStatusColors.current
 }
 
+object AppThemeState {
+    private var initialized = false
+    private val modeState = mutableIntStateOf(ContainerSettings.THEME_SYSTEM)
+
+    fun current(context: Context): Int {
+        if (!initialized) {
+            initialized = true
+            modeState.intValue = ContainerSettings.getThemeMode(context.applicationContext)
+        }
+        return modeState.intValue
+    }
+
+    fun setMode(context: Context, mode: Int) {
+        initialized = true
+        ContainerSettings.setThemeMode(context.applicationContext, mode)
+        modeState.intValue = ContainerSettings.getThemeMode(context.applicationContext)
+    }
+}
+
 @Composable
 fun IpaBoxTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean? = null,
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val useDarkTheme = darkTheme ?: when (AppThemeState.current(context)) {
+        ContainerSettings.THEME_LIGHT -> false
+        ContainerSettings.THEME_DARK -> true
+        else -> isSystemInDarkTheme()
+    }
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (useDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> EmeraldDarkColorScheme
+        useDarkTheme -> EmeraldDarkColorScheme
         else -> EmeraldLightColorScheme
     }
-    val statusColors = if (darkTheme) DarkStatusColors else LightStatusColors
+    val statusColors = if (useDarkTheme) DarkStatusColors else LightStatusColors
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insets = WindowCompat.getInsetsController(window, view)
+            insets.isAppearanceLightStatusBars = !useDarkTheme
+            insets.isAppearanceLightNavigationBars = !useDarkTheme
+        }
+    }
 
     CompositionLocalProvider(LocalStatusColors provides statusColors) {
         MaterialTheme(

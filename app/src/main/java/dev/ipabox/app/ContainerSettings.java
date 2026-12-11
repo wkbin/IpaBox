@@ -10,8 +10,11 @@ import java.security.SecureRandom;
 /**
  * Persisted container runtime, GPU, and developer debugging bridge settings.
  */
-final class ContainerSettings {
+public final class ContainerSettings {
     static final int DEV_BRIDGE_PORT = 8765;
+    public static final int THEME_SYSTEM = 0;
+    public static final int THEME_LIGHT = 1;
+    public static final int THEME_DARK = 2;
 
     private static final String PREFS = "ipabox_settings";
     private static final String KEY_GPU = "gpu_enabled";
@@ -26,6 +29,7 @@ final class ContainerSettings {
     private static final String KEY_FLOATING_BAR = "container_floating_bar";
     private static final String KEY_FILL_SCREEN = "fill_screen";
     private static final String KEY_SHOW_SYSTEM_TOOLS = "show_system_tools";
+    private static final String KEY_THEME_MODE = "theme_mode";
 
     private ContainerSettings() { }
 
@@ -119,6 +123,16 @@ final class ContainerSettings {
 
     static void setShowSystemToolsEnabled(Context c, boolean enabled) {
         prefs(c).edit().putBoolean(KEY_SHOW_SYSTEM_TOOLS, enabled).apply();
+    }
+
+    public static int getThemeMode(Context c) {
+        int mode = prefs(c).getInt(KEY_THEME_MODE, THEME_SYSTEM);
+        return (mode == THEME_LIGHT || mode == THEME_DARK) ? mode : THEME_SYSTEM;
+    }
+
+    public static void setThemeMode(Context c, int mode) {
+        int clean = (mode == THEME_LIGHT || mode == THEME_DARK) ? mode : THEME_SYSTEM;
+        prefs(c).edit().putInt(KEY_THEME_MODE, clean).apply();
     }
 
     static synchronized String getDevBridgeToken(Context c) {

@@ -47,6 +47,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -71,6 +74,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.ipabox.app.ui.theme.AppThemeState
 import dev.ipabox.app.ui.theme.IpaBoxTheme
 import dev.ipabox.app.ui.theme.IpaBoxThemeTokens
 import kotlinx.coroutines.Dispatchers
@@ -291,6 +295,50 @@ private fun SettingsScreen(
                         }
                         devRunning = DevBridgeService.isRunning()
                         devEndpoint = DevBridgeService.bindSummary(context)
+                    }
+
+                    val themeMode = AppThemeState.current(context)
+                    val themeOptions = listOf(
+                        ContainerSettings.THEME_SYSTEM to R.string.theme_system,
+                        ContainerSettings.THEME_LIGHT to R.string.theme_light,
+                        ContainerSettings.THEME_DARK to R.string.theme_dark,
+                    )
+                    SettingsSectionLabel(stringResource(R.string.settings_appearance_group))
+                    SettingsGroupCard {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_theme_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_theme_detail),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                themeOptions.forEachIndexed { index, (mode, labelRes) ->
+                                    SegmentedButton(
+                                        selected = themeMode == mode,
+                                        onClick = { AppThemeState.setMode(appContext, mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = themeOptions.size,
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = stringResource(labelRes),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     SettingsSectionLabel(stringResource(R.string.settings_runtime_group))
