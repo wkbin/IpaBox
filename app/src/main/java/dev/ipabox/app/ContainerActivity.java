@@ -40,6 +40,12 @@ public final class ContainerActivity extends Activity {
     static final String EXTRA_BUNDLE_ID = "dev.ipabox.app.BUNDLE_ID";
     static final String EXTRA_APP_NAME = "dev.ipabox.app.APP_NAME";
     private static final long IMMERSIVE_REHIDE_DELAY_MS = 2000;
+    private static final long APP_SWITCH_SETTLE_MS = 420L;
+    private static volatile String lastActiveBundleId;
+
+    static void clearLastActiveBundle() {
+        lastActiveBundleId = null;
+    }
 
     private PanelLink link;
     private AudioLink sound;
@@ -68,6 +74,8 @@ public final class ContainerActivity extends Activity {
     private long launchDispatchedAtMs;
     private long launchOkAtMs;
     private boolean launchOverlayFading;
+    private boolean switchingFromOtherApp;
+    private boolean launchOverlayFadeScheduled;
     private View edgeHandle;
     private LinearLayout controlPill;
     private TextView fpsLabel;
@@ -154,6 +162,7 @@ public final class ContainerActivity extends Activity {
         String bundle = intent.getStringExtra(EXTRA_BUNDLE_ID);
         String appName = intent.getStringExtra(EXTRA_APP_NAME);
         if (bundle != null && !bundle.isEmpty()) {
+            switchingFromOtherApp = (lastActiveBundleId != null && !lastActiveBundleId.equals(bundle));
             sessionBundleId = bundle;
             sessionAppName = appName;
             showLaunchOverlay(bundle, appName);
@@ -535,11 +544,11 @@ public final class ContainerActivity extends Activity {
                 if (launchOkAtMs == 0L) launchOkAtMs = SystemClock.uptimeMillis();
                 String fg = ContainerBridge.readForegroundState(getApplicationContext());
                 if (fg != null && (fg.equals("ACTIVE " + target) || fg.startsWith("ACTIVE " + target + " "))) {
-                    fadeOutLaunchOverlay();
+                    revealLaunchedApp(target);
                     return;
                 }
                 if (fg == null && SystemClock.uptimeMillis() - launchOkAtMs >= 1500L) {
-                    fadeOutLaunchOverlay();
+                    revealLaunchedApp(target);
                     return;
                 }
                 fpsHandler.postDelayed(this, 50L);
@@ -582,9 +591,7 @@ public final class ContainerActivity extends Activity {
                 String exitedPrefix = "EXITED " + target;
                 String crashedPrefix = "CRASHED " + target;
                 if (state.equals(activePrefix) || state.startsWith(activePrefix + " ")) {
-                    if (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE && !launchOverlayFading) {
-                        fadeOutLaunchOverlay();
-                    }
+                    revealLaunchedApp(target);
                 } else if (state.equals(exitedPrefix) || state.startsWith(exitedPrefix + " ")) {
                     long elapsedMs = parseElapsedMs(state, exitedPrefix);
                     String label = (sessionAppName != null && !sessionAppName.isEmpty()) ? sessionAppName : target;
@@ -609,7 +616,8 @@ public final class ContainerActivity extends Activity {
                     return;
                 }
             }
-            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE && !launchOverlayFading)
+            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE
+                    && !launchOverlayFading && !launchOverlayFadeScheduled)
                     ? 50L : 400L;
             fpsHandler.postDelayed(this, nextPoll);
         }
@@ -689,10 +697,28 @@ public final class ContainerActivity extends Activity {
         launchTitleView.setText(getString(R.string.launching_app, label));
         launchOverlay.animate().cancel();
         launchOverlayFading = false;
+        launchOverlayFadeScheduled = false;
         launchOverlay.setClickable(true);
         launchOverlay.setFocusable(true);
         launchOverlay.setAlpha(1f);
         launchOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void revealLaunchedApp(String target) {
+        lastActiveBundleId = target;
+        if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE
+                || launchOverlayFading || launchOverlayFadeScheduled) {
+            return;
+        }
+        if (switchingFromOtherApp) {
+            switchingFromOtherApp = false;
+            launchOverlayFadeScheduled = true;
+            fpsHandler.removeCallbacks(pollLaunchResult);
+            fpsHandler.removeCallbacks(fadeOutOverlayTask);
+            fpsHandler.postDelayed(fadeOutOverlayTask, APP_SWITCH_SETTLE_MS);
+        } else {
+            fadeOutLaunchOverlay();
+        }
     }
 
     private void startLaunchPolling(String bundleId) {
@@ -713,6 +739,7 @@ public final class ContainerActivity extends Activity {
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
         if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE || launchOverlayFading) return;
         launchOverlayFading = true;
+        launchOverlayFadeScheduled = false;
         activeLaunchBundleId = null;
         launchDispatchedAtMs = 0L;
         launchOkAtMs = 0L;
@@ -735,6 +762,7 @@ public final class ContainerActivity extends Activity {
         fpsHandler.removeCallbacks(pollLaunchResult);
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
         launchOverlayFading = false;
+        launchOverlayFadeScheduled = false;
         activeLaunchBundleId = null;
         launchDispatchedAtMs = 0L;
         launchOkAtMs = 0L;

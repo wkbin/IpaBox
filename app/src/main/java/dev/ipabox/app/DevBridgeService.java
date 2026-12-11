@@ -139,14 +139,15 @@ public final class DevBridgeService extends Service {
 
         String endpoint = bindSummary(this);
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setSmallIcon(R.drawable.ic_stat_ipabox)
+                .setLargeIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
                 .setContentTitle(getString(R.string.notification_title_dev_bridge))
                 .setContentText(getString(R.string.notification_text_dev_bridge, endpoint))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openSettings)
                 .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, R.drawable.ic_launcher_monochrome),
+                        Icon.createWithResource(this, R.drawable.ic_stat_ipabox),
                         getString(R.string.btn_stop_container),
                         stopIntent).build())
                 .build();

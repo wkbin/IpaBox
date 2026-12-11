@@ -169,6 +169,7 @@ final class Kernel {
 
     static synchronized void shutdown() {
         ContainerKeepAliveService.stopRunningInstance();
+        ContainerActivity.clearLastActiveBundle();
         killAll();
         process = null;
         bootedWithGpu = false;

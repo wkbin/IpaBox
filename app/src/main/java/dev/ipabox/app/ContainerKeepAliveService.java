@@ -141,14 +141,15 @@ public final class ContainerKeepAliveService extends Service {
                 PendingIntent.FLAG_IMMUTABLE);
 
         return new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setSmallIcon(R.drawable.ic_stat_ipabox)
+                .setLargeIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
                 .setContentTitle(getString(R.string.notification_title_keep_alive))
                 .setContentText(getString(R.string.notification_text_keep_alive))
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openHome)
                 .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, R.drawable.ic_launcher_monochrome),
+                        Icon.createWithResource(this, R.drawable.ic_stat_ipabox),
                         getString(R.string.btn_stop_container),
                         stopIntent).build())
                 .build();

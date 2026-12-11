@@ -139,7 +139,8 @@ public final class DownloadService extends Service {
         PendingIntent pause = PendingIntent.getService(this, 1,
                 new Intent(this, DownloadService.class).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setSmallIcon(R.drawable.ic_stat_ipabox)
+                .setLargeIcon(Icon.createWithResource(this, R.mipmap.ic_launcher))
                 .setContentTitle(getString(install ? R.string.notification_title_install : R.string.notification_title))
                 .setContentText(text)
                 .setProgress(1000, permille, false)
@@ -148,7 +149,7 @@ public final class DownloadService extends Service {
                 .setContentIntent(open);
         if (!install || localRun)
             b.addAction(new Notification.Action.Builder(
-                    Icon.createWithResource(this, R.drawable.ic_launcher_monochrome),
+                    Icon.createWithResource(this, R.drawable.ic_stat_ipabox),
                     getString(R.string.firmware_pause), pause).build());
         return b.build();
     }
