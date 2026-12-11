@@ -106,7 +106,7 @@ final class HomeShortcuts {
             }
             if (sm.requestPinShortcut(info, null)) {
                 Toast.makeText(activity, activity.getString(R.string.shortcut_pin_requested, app.displayName),
-                        Toast.LENGTH_LONG).show();
+                        Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(activity, R.string.shortcut_unsupported, Toast.LENGTH_LONG).show();
             }
