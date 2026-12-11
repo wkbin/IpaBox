@@ -103,6 +103,7 @@ final class IpaInstaller {
                 toast(c, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name));
                 return false;
             }
+            normalizeExtractedAppPlists(new File(part, "Payload"));
             if (!part.renameTo(new File(inbox, entry))) throw new IOException("cannot rename " + part);
         } catch (IOException | SecurityException e) {
             Log.e(TAG, "cannot unpack " + uri, e);
@@ -138,7 +139,9 @@ final class IpaInstaller {
                 deleteAll(part);
                 return new InstallResult(false, c.getString(found < 0 ? R.string.ipa_not_zip : R.string.ipa_no_payload, name), null, null);
             }
-            String[] meta = readBundleMetadata(new File(part, "Payload"));
+            File payloadDir = new File(part, "Payload");
+            normalizeExtractedAppPlists(payloadDir);
+            String[] meta = readBundleMetadata(payloadDir);
             if (!part.renameTo(new File(inbox, entry))) {
                 deleteAll(part);
                 return new InstallResult(false, "Cannot finalize inbox entry", null, null);
@@ -176,6 +179,34 @@ final class IpaInstaller {
         return out;
     }
 
+    private static void normalizeExtractedAppPlists(File payloadDir) {
+        File[] items = payloadDir.listFiles();
+        if (items == null) return;
+        for (File item : items) {
+            if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
+            File plist = new File(item, "Info.plist");
+            if (!plist.isFile()) {
+                File[] appFiles = item.listFiles();
+                if (appFiles != null) {
+                    for (File cand : appFiles) {
+                        if (cand.isFile() && "Info.plist".equalsIgnoreCase(cand.getName())) {
+                            if (cand.renameTo(plist)) break;
+                        }
+                    }
+                }
+            }
+            if (plist.isFile()) {
+                try {
+                    if (BinaryPlist.convertXmlToBinaryInPlace(plist)) {
+                        Log.i(TAG, "Converted XML Info.plist to binary for " + item.getName());
+                    }
+                } catch (IOException | RuntimeException e) {
+                    Log.w(TAG, "Could not convert Info.plist for " + item.getName(), e);
+                }
+            }
+        }
+    }
+
     private static int unpack(Context c, Uri uri, File to) throws IOException {
         try (InputStream raw = c.getContentResolver().openInputStream(uri)) {
             if (raw == null) throw new IOException("no stream");
@@ -189,9 +220,11 @@ final class IpaInstaller {
         byte[] buf = new byte[1 << 16];
         for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
             any = true;
-            if (!e.getName().startsWith("Payload/")) continue;
+            String entryName = e.getName().replace('\\', '/');
+            if (!entryName.regionMatches(true, 0, "Payload/", 0, 8)) continue;
+            entryName = "Payload/" + entryName.substring(8);
             payload = true;
-            File f = new File(to, e.getName());
+            File f = new File(to, entryName);
             if (!f.getCanonicalPath().startsWith(to.getCanonicalPath() + File.separator)) continue;
             if (e.isDirectory()) {
                 f.mkdirs();

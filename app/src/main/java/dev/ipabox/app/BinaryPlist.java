@@ -9,13 +9,21 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,10 +34,40 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 
 /**
- * Minimal reader for Apple binary ("bplist00") and XML Info.plist files without external deps.
+ * Reader/writer for Apple binary ("bplist00") and XML Info.plist files without external deps.
  */
 public final class BinaryPlist {
+    private static final long APPLE_EPOCH_OFFSET_SECS = 978307200L;
+    private static final Object NULL_KEY = new Object();
+
+    public static final class PlistDate {
+        public final double appleEpochSeconds;
+
+        public PlistDate(double appleEpochSeconds) {
+            this.appleEpochSeconds = appleEpochSeconds;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof PlistDate)) return false;
+            return Double.doubleToLongBits(appleEpochSeconds)
+                    == Double.doubleToLongBits(((PlistDate) o).appleEpochSeconds);
+        }
+
+        @Override
+        public int hashCode() {
+            return Long.hashCode(Double.doubleToLongBits(appleEpochSeconds));
+        }
+    }
+
     private BinaryPlist() { }
+
+    public static boolean isBinaryPlist(byte[] data) {
+        return data != null && data.length >= 8
+                && data[0] == 'b' && data[1] == 'p' && data[2] == 'l' && data[3] == 'i'
+                && data[4] == 's' && data[5] == 't' && data[6] == '0' && data[7] == '0';
+    }
 
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parse(File f) throws IOException {
@@ -41,11 +79,228 @@ public final class BinaryPlist {
 
     public static Object parse(byte[] data) throws IOException {
         if (data == null || data.length < 8) throw new IOException("Empty plist");
-        if (data[0] == 'b' && data[1] == 'p' && data[2] == 'l' && data[3] == 'i'
-                && data[4] == 's' && data[5] == 't' && data[6] == '0' && data[7] == '0') {
+        if (isBinaryPlist(data)) {
             return parseBinary(data);
         }
         return parseXml(data);
+    }
+
+    /**
+     * Converts an XML Info.plist file in place to Apple binary ("bplist00") format.
+     * Returns true if converted, or false if the file was already binary plist.
+     */
+    public static boolean convertXmlToBinaryInPlace(File plistFile) throws IOException {
+        byte[] data = readFile(plistFile, 8 << 20);
+        if (isBinaryPlist(data)) return false;
+        Object root = parseXml(data);
+        if (!(root instanceof Map)) {
+            throw new IOException("Root plist object is not a dictionary: " + plistFile);
+        }
+        byte[] binary = writeBinary(root);
+        File tmp = new File(plistFile.getParentFile(), plistFile.getName() + ".bplist.tmp");
+        try (OutputStream out = new FileOutputStream(tmp)) {
+            out.write(binary);
+        } catch (IOException e) {
+            tmp.delete();
+            throw e;
+        }
+        if (!tmp.renameTo(plistFile)) {
+            if (!plistFile.delete() || !tmp.renameTo(plistFile)) {
+                tmp.delete();
+                throw new IOException("Cannot replace " + plistFile);
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Serializes a parsed plist value graph into Apple "bplist00" binary format.
+     */
+    public static byte[] writeBinary(Object root) throws IOException {
+        List<Object> objects = new ArrayList<>();
+        Map<Object, Integer> scalarIds = new HashMap<>();
+        IdentityHashMap<Object, Integer> containerIds = new IdentityHashMap<>();
+        collectObjects(root, objects, scalarIds, containerIds, 0);
+
+        int numObjects = objects.size();
+        int objectRefSize = numObjects <= 256 ? 1 : (numObjects <= 65536 ? 2 : 4);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(128, numObjects * 16));
+        out.write(new byte[] {'b', 'p', 'l', 'i', 's', 't', '0', '0'});
+
+        long[] offsets = new long[numObjects];
+        for (int i = 0; i < numObjects; i++) {
+            offsets[i] = out.size();
+            writeBinaryObject(out, objects.get(i), objectRefSize, scalarIds, containerIds);
+        }
+
+        long offsetTableOffset = out.size();
+        long maxOffset = offsetTableOffset;
+        int offsetIntSize = maxOffset <= 0xFFL ? 1
+                : (maxOffset <= 0xFFFFL ? 2 : (maxOffset <= 0xFFFFFFFFL ? 4 : 8));
+        for (long off : offsets) {
+            writeUIntBE(out, off, offsetIntSize);
+        }
+
+        // 32-byte bplist00 trailer: 6 unused zero bytes + offsetIntSize + objectRefSize + counts.
+        out.write(new byte[6]);
+        out.write(offsetIntSize);
+        out.write(objectRefSize);
+        writeUIntBE(out, numObjects, 8);
+        writeUIntBE(out, 0L, 8);
+        writeUIntBE(out, offsetTableOffset, 8);
+        return out.toByteArray();
+    }
+
+    private static int collectObjects(Object node, List<Object> objects, Map<Object, Integer> scalarIds,
+                                      IdentityHashMap<Object, Integer> containerIds, int depth)
+            throws IOException {
+        if (depth > 64) throw new IOException("Plist nesting too deep");
+        Object normalized = normalizePlistNode(node);
+        if (isDedupScalar(normalized)) {
+            Object key = normalized == null ? NULL_KEY : normalized;
+            Integer existing = scalarIds.get(key);
+            if (existing != null) return existing;
+            int id = objects.size();
+            objects.add(normalized);
+            scalarIds.put(key, id);
+            return id;
+        }
+        Integer existing = containerIds.get(normalized);
+        if (existing != null) return existing;
+        int id = objects.size();
+        objects.add(normalized);
+        containerIds.put(normalized, id);
+
+        if (normalized instanceof List<?>) {
+            for (Object item : (List<?>) normalized) {
+                collectObjects(item, objects, scalarIds, containerIds, depth + 1);
+            }
+        } else if (normalized instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) normalized;
+            for (Object key : map.keySet()) {
+                collectObjects(String.valueOf(key), objects, scalarIds, containerIds, depth + 1);
+            }
+            for (Object val : map.values()) {
+                collectObjects(val, objects, scalarIds, containerIds, depth + 1);
+            }
+        }
+        return id;
+    }
+
+    private static Object normalizePlistNode(Object node) {
+        if (node instanceof Integer) return ((Integer) node).longValue();
+        if (node instanceof Float) return ((Float) node).doubleValue();
+        if (node instanceof Map<?, ?> || node instanceof List<?> || node instanceof String
+                || node instanceof Boolean || node instanceof Long || node instanceof Double
+                || node instanceof byte[] || node instanceof PlistDate || node == null) {
+            return node;
+        }
+        return String.valueOf(node);
+    }
+
+    private static boolean isDedupScalar(Object node) {
+        return node == null || node instanceof Boolean || node instanceof String
+                || node instanceof Long || node instanceof Double || node instanceof PlistDate;
+    }
+
+    private static int lookupId(Object node, Map<Object, Integer> scalarIds,
+                                IdentityHashMap<Object, Integer> containerIds) throws IOException {
+        Object normalized = normalizePlistNode(node);
+        Integer id = isDedupScalar(normalized)
+                ? scalarIds.get(normalized == null ? NULL_KEY : normalized)
+                : containerIds.get(normalized);
+        if (id == null) throw new IOException("Missing object id for plist node");
+        return id;
+    }
+
+    private static void writeBinaryObject(ByteArrayOutputStream out, Object obj, int refSize,
+                                          Map<Object, Integer> scalarIds,
+                                          IdentityHashMap<Object, Integer> containerIds) throws IOException {
+        if (obj == null) {
+            out.write(0x00);
+        } else if (obj instanceof Boolean) {
+            out.write(((Boolean) obj) ? 0x09 : 0x08);
+        } else if (obj instanceof Long) {
+            writeIntObject(out, (Long) obj);
+        } else if (obj instanceof Double) {
+            out.write(0x23);
+            writeUIntBE(out, Double.doubleToRawLongBits((Double) obj), 8);
+        } else if (obj instanceof PlistDate) {
+            out.write(0x33);
+            writeUIntBE(out, Double.doubleToRawLongBits(((PlistDate) obj).appleEpochSeconds), 8);
+        } else if (obj instanceof byte[]) {
+            byte[] bytes = (byte[]) obj;
+            writeCount(out, 0x4, bytes.length);
+            out.write(bytes);
+        } else if (obj instanceof String) {
+            String s = (String) obj;
+            if (isAsciiString(s)) {
+                writeCount(out, 0x5, s.length());
+                out.write(s.getBytes(StandardCharsets.ISO_8859_1));
+            } else {
+                writeCount(out, 0x6, s.length());
+                out.write(s.getBytes(StandardCharsets.UTF_16BE));
+            }
+        } else if (obj instanceof List<?>) {
+            List<?> list = (List<?>) obj;
+            writeCount(out, 0xA, list.size());
+            for (Object item : list) {
+                writeUIntBE(out, lookupId(item, scalarIds, containerIds), refSize);
+            }
+        } else if (obj instanceof Map<?, ?>) {
+            Map<?, ?> map = (Map<?, ?>) obj;
+            writeCount(out, 0xD, map.size());
+            for (Object k : map.keySet()) {
+                writeUIntBE(out, lookupId(String.valueOf(k), scalarIds, containerIds), refSize);
+            }
+            for (Object v : map.values()) {
+                writeUIntBE(out, lookupId(v, scalarIds, containerIds), refSize);
+            }
+        } else {
+            throw new IOException("Unsupported plist object type: " + obj.getClass());
+        }
+    }
+
+    private static boolean isAsciiString(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > 0x7F) return false;
+        }
+        return true;
+    }
+
+    private static void writeIntObject(ByteArrayOutputStream out, long v) {
+        if (v < 0) {
+            out.write(0x13);
+            writeUIntBE(out, v, 8);
+        } else if (v <= 0xFFL) {
+            out.write(0x10);
+            writeUIntBE(out, v, 1);
+        } else if (v <= 0xFFFFL) {
+            out.write(0x11);
+            writeUIntBE(out, v, 2);
+        } else if (v <= 0xFFFFFFFFL) {
+            out.write(0x12);
+            writeUIntBE(out, v, 4);
+        } else {
+            out.write(0x13);
+            writeUIntBE(out, v, 8);
+        }
+    }
+
+    private static void writeCount(ByteArrayOutputStream out, int kindNibble, int count) {
+        if (count < 15) {
+            out.write((kindNibble << 4) | count);
+        } else {
+            out.write((kindNibble << 4) | 0x0F);
+            writeIntObject(out, count);
+        }
+    }
+
+    private static void writeUIntBE(ByteArrayOutputStream out, long val, int byteLen) {
+        for (int shift = (byteLen - 1) * 8; shift >= 0; shift -= 8) {
+            out.write((int) ((val >>> shift) & 0xFFL));
+        }
     }
 
     public static String getString(Map<String, Object> map, String key) {
@@ -148,9 +403,18 @@ public final class BinaryPlist {
                 return 0.0;
             }
             case 0x3:
-                return null;  // Date
-            case 0x4:
-                return null;  // Raw data skipped for lightweight manifest scanning
+                if (info == 3 && pos + 8 <= data.length) {
+                    return new PlistDate(Double.longBitsToDouble(readUInt(data, pos, 8)));
+                }
+                return null;
+            case 0x4: {
+                int[] lenPos = readCount(data, pos, info);
+                int len = lenPos[0], start = lenPos[1];
+                if (start + len > data.length) throw new IOException("Truncated data");
+                byte[] bytes = new byte[len];
+                System.arraycopy(data, start, bytes, 0, len);
+                return bytes;
+            }
             case 0x5: {
                 int[] lenPos = readCount(data, pos, info);
                 int len = lenPos[0], start = lenPos[1];
@@ -280,6 +544,26 @@ public final class BinaryPlist {
                 return Boolean.TRUE;
             case "false":
                 return Boolean.FALSE;
+            case "data": {
+                String raw = el.getTextContent().trim();
+                if (raw.isEmpty()) return new byte[0];
+                try {
+                    return Base64.getMimeDecoder().decode(raw);
+                } catch (IllegalArgumentException e) {
+                    return new byte[0];
+                }
+            }
+            case "date": {
+                String raw = el.getTextContent().trim();
+                try {
+                    Instant inst = OffsetDateTime.parse(raw).toInstant();
+                    double secs = (inst.getEpochSecond() - APPLE_EPOCH_OFFSET_SECS)
+                            + inst.getNano() / 1_000_000_000.0;
+                    return new PlistDate(secs);
+                } catch (Exception e) {
+                    return new PlistDate(0.0);
+                }
+            }
             default:
                 return null;
         }

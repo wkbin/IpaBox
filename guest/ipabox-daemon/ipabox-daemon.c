@@ -380,7 +380,19 @@ static bool install_entry(const char* entry_name, char* display_buf, size_t disp
   if (stem && stem[0]) snprintf(display_buf, display_cap, "%s", stem);
 
   void* plist_ns = msg1(app_ns, "stringByAppendingPathComponent:", ns_str("Info.plist"));
-  void* info = msg1(cls_named("NSDictionary"), "dictionaryWithContentsOfFile:", plist_ns);
+  void* plist_err = NULL;
+  void* plist_data = ((void* (*)(void*, void*, void*, uintptr_t, void**))objc_msgSend)(
+      cls_named("NSData"), sel("dataWithContentsOfFile:options:error:"), plist_ns, 0, &plist_err);
+  void* info = plist_data
+      ? ((void* (*)(void*, void*, void*, uintptr_t, uintptr_t*, void**))objc_msgSend)(
+            cls_named("NSPropertyListSerialization"),
+            sel("propertyListWithData:options:format:error:"), plist_data, 0, NULL, &plist_err)
+      : NULL;
+  if (!objc_opt_isKindOfClass(info, cls_named("NSDictionary"))) {
+    snprintf(err_buf, err_cap, "Its Info.plist cannot be read (%s).",
+             plist_err ? ns_err_desc(plist_err) : "it is not a dictionary");
+    return false;
+  }
   void* nsstr_cls = cls_named("NSString");
   void* bundle_id_ns = msg1(info, "objectForKey:", ns_str("CFBundleIdentifier"));
   void* exe_ns = msg1(info, "objectForKey:", ns_str("CFBundleExecutable"));
