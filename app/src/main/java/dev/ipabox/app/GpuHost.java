@@ -4,6 +4,7 @@ package dev.ipabox.app;
 
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
@@ -231,10 +232,11 @@ final class GpuHost {
     private static List<String> options(Context c, File home) {
         List<String> o = new ArrayList<>();
         Collections.addAll(o, "--gpu", SOCKET);
-        File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
-        if (!cameraProvider.isFile()) {
-            Collections.addAll(o, "--gpu-not", "cameracaptured");
-        }
+        // Not cameracaptured, ISP provider or not: it creates compute and render pipelines
+        // the runtime refuses (StyleEngine's argument-buffer textures, a YCbCr transform's
+        // format) and retries the creation hundreds of times a second, each attempt a full
+        // translation in gpu-host.
+        Collections.addAll(o, "--gpu-not", "cameracaptured");
         Collections.addAll(o,
                 "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
@@ -244,11 +246,27 @@ final class GpuHost {
             Collections.addAll(o, "--guest-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
         }
         if (ContainerSettings.isHighRefreshEnabled(c)) {
-            float fastest = 0;
+            // Pace iOS at the rate the system allows (respecting peak_refresh_rate and battery saver)
+            // rather than exceeding it with the highest advertised mode.
+            float allowed = 0;
             DisplayManager dm = c.getSystemService(DisplayManager.class);
             Display d = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
-            if (d != null) for (Display.Mode m : d.getSupportedModes()) fastest = Math.max(fastest, m.getRefreshRate());
-            if (Math.round(fastest) > 60) Collections.addAll(o, "--refresh", String.valueOf(Math.round(fastest)));
+            if (d != null) {
+                float peak = Settings.System.getFloat(c.getContentResolver(), "peak_refresh_rate", 0);
+                if (Settings.Global.getInt(c.getContentResolver(), "low_power", 0) != 0)
+                    peak = Math.min(peak == 0 ? 60 : peak, 60);
+                Display.Mode cur = d.getMode();
+                float active = cur != null ? cur.getRefreshRate() : 60f;
+                for (Display.Mode m : d.getSupportedModes()) {
+                    if ((cur == null || (m.getPhysicalWidth() == cur.getPhysicalWidth()
+                            && m.getPhysicalHeight() == cur.getPhysicalHeight()))
+                            && (peak == 0 || m.getRefreshRate() <= peak + 1)) {
+                        allowed = Math.max(allowed, m.getRefreshRate());
+                    }
+                }
+                if (allowed == 0) allowed = peak == 0 ? active : Math.min(active, peak);
+            }
+            if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         }
         return o;
     }
