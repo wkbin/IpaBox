@@ -40,7 +40,7 @@ final class UpdateChecker {
     private static final String PREFS = "update_check";
     private static final String KEY_LAST_CHECK = "last_auto_check_ms";
     private static final String KEY_IGNORED_TAG = "ignored_tag";
-    private static final long AUTO_CHECK_INTERVAL_MS = 12L * 60L * 60L * 1000L;
+    private static final long AUTO_CHECK_INTERVAL_MS = 5L * 60L * 1000L;
     private static final String PROVIDER_AUTHORITY = "dev.ipabox.app.updates";
     private static final int MAX_REDIRECTS = 5;
 
@@ -89,6 +89,7 @@ final class UpdateChecker {
     }
 
     static boolean shouldAutoCheck(Context c) {
+        if (!ContainerSettings.isAutoCheckUpdateEnabled(c)) return false;
         long last = prefs(c).getLong(KEY_LAST_CHECK, 0L);
         return System.currentTimeMillis() - last >= AUTO_CHECK_INTERVAL_MS;
     }

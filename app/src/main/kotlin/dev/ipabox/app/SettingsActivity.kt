@@ -260,6 +260,9 @@ private fun SettingsScreen(
                     var updateDetail by remember { mutableStateOf<String?>(null) }
                     var updateError by remember { mutableStateOf<String?>(null) }
                     var availableUpdate by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+                    var autoCheckUpdate by remember {
+                        mutableStateOf(ContainerSettings.isAutoCheckUpdateEnabled(context))
+                    }
                     val lifecycleOwner = LocalLifecycleOwner.current
 
                     val notifLauncher = rememberLauncherForActivityResult(
@@ -609,6 +612,16 @@ private fun SettingsScreen(
                     }
 
                     SettingsGroupCard {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_auto_check_update),
+                            detail = stringResource(R.string.settings_auto_check_update_detail),
+                            checked = autoCheckUpdate,
+                            onCheckedChange = {
+                                autoCheckUpdate = it
+                                ContainerSettings.setAutoCheckUpdateEnabled(context, it)
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                         val updDetail = when {
                             checkingUpdate -> stringResource(R.string.update_checking)
                             updateError != null -> stringResource(R.string.update_check_failed, updateError ?: "")

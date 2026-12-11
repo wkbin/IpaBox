@@ -22,6 +22,7 @@ final class ContainerSettings {
     private static final String KEY_DEV_TOKEN = "dev_bridge_token";
     private static final String KEY_KEEP_ALIVE = "container_keep_alive";
     private static final String KEY_AUTO_PREWARM = "auto_prewarm";
+    private static final String KEY_AUTO_CHECK_UPDATE = "auto_check_update";
     private static final String KEY_FLOATING_BAR = "container_floating_bar";
     private static final String KEY_FILL_SCREEN = "fill_screen";
     private static final String KEY_SHOW_SYSTEM_TOOLS = "show_system_tools";
@@ -86,6 +87,14 @@ final class ContainerSettings {
 
     static void setAutoPrewarmEnabled(Context c, boolean enabled) {
         prefs(c).edit().putBoolean(KEY_AUTO_PREWARM, enabled).apply();
+    }
+
+    static boolean isAutoCheckUpdateEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_AUTO_CHECK_UPDATE, true);
+    }
+
+    static void setAutoCheckUpdateEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_AUTO_CHECK_UPDATE, enabled).apply();
     }
 
     static boolean isFloatingBarEnabled(Context c) {

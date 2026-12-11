@@ -281,6 +281,8 @@
     <string name="sys_app_calendar">Calendar</string>
 
     <!-- In-app GitHub Release updater. -->
+    <string name="settings_auto_check_update">Auto-check for updates</string>
+    <string name="settings_auto_check_update_detail">Automatically check GitHub Releases when opening the home screen</string>
     <string name="settings_check_update">Check for updates</string>
     <string name="settings_check_update_detail">Current v%1$s · Check GitHub Releases</string>
     <string name="update_checking">Checking GitHub Releases…</string>
