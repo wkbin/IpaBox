@@ -67,6 +67,7 @@ public final class ContainerActivity extends Activity {
     private long launchOverlayShownAtMs;
     private long launchDispatchedAtMs;
     private long launchOkAtMs;
+    private boolean launchOverlayFading;
     private View edgeHandle;
     private LinearLayout controlPill;
     private TextView fpsLabel;
@@ -581,7 +582,7 @@ public final class ContainerActivity extends Activity {
                 String exitedPrefix = "EXITED " + target;
                 String crashedPrefix = "CRASHED " + target;
                 if (state.equals(activePrefix) || state.startsWith(activePrefix + " ")) {
-                    if (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) {
+                    if (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE && !launchOverlayFading) {
                         fadeOutLaunchOverlay();
                     }
                 } else if (state.equals(exitedPrefix) || state.startsWith(exitedPrefix + " ")) {
@@ -608,7 +609,8 @@ public final class ContainerActivity extends Activity {
                     return;
                 }
             }
-            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) ? 50L : 400L;
+            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE && !launchOverlayFading)
+                    ? 50L : 400L;
             fpsHandler.postDelayed(this, nextPoll);
         }
     };
@@ -686,6 +688,9 @@ public final class ContainerActivity extends Activity {
         launchIconView.setVisibility(View.GONE);
         launchTitleView.setText(getString(R.string.launching_app, label));
         launchOverlay.animate().cancel();
+        launchOverlayFading = false;
+        launchOverlay.setClickable(true);
+        launchOverlay.setFocusable(true);
         launchOverlay.setAlpha(1f);
         launchOverlay.setVisibility(View.VISIBLE);
     }
@@ -706,14 +711,18 @@ public final class ContainerActivity extends Activity {
     private void fadeOutLaunchOverlay() {
         fpsHandler.removeCallbacks(pollLaunchResult);
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
-        if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
+        if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE || launchOverlayFading) return;
+        launchOverlayFading = true;
         activeLaunchBundleId = null;
         launchDispatchedAtMs = 0L;
         launchOkAtMs = 0L;
+        launchOverlay.setClickable(false);
+        launchOverlay.setFocusable(false);
         launchOverlay.animate()
                 .alpha(0f)
                 .setDuration(120L)
                 .withEndAction(() -> {
+                    launchOverlayFading = false;
                     if (launchOverlay != null) {
                         launchOverlay.setVisibility(View.GONE);
                         launchOverlay.setAlpha(1f);
@@ -725,11 +734,14 @@ public final class ContainerActivity extends Activity {
     private void hideLaunchOverlayImmediate() {
         fpsHandler.removeCallbacks(pollLaunchResult);
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
+        launchOverlayFading = false;
         activeLaunchBundleId = null;
         launchDispatchedAtMs = 0L;
         launchOkAtMs = 0L;
         if (launchOverlay != null) {
             launchOverlay.animate().cancel();
+            launchOverlay.setClickable(false);
+            launchOverlay.setFocusable(false);
             launchOverlay.setVisibility(View.GONE);
             launchOverlay.setAlpha(1f);
         }
