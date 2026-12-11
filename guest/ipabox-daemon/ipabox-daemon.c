@@ -513,6 +513,21 @@ static void write_foreground(const char* status, const char* bundle_id, const ch
 //   1: a non-SpringBoard app is frontmost (`out` holds its bundle ID)
 //   0: SpringBoard / Home Screen is frontmost
 //  -1: monitor APIs unavailable
+static bool try_open_with_ls(const char* bundle_id);
+static bool try_open_with_fbs(const char* bundle_id, int* fbs_avail);
+
+static bool is_springboard_bundle(const char* bid) {
+  static const char kSb[] = "com.apple.springboard";
+  if (!bid || !bid[0]) return true;
+  for (size_t i = 0; kSb[i] != '\0'; ++i) {
+    char c = bid[i];
+    if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
+    if (c != kSb[i]) return false;
+  }
+  char next = bid[sizeof(kSb) - 1];
+  return next == '\0' || next == '.';
+}
+
 static int query_frontmost_bundle(char* out, size_t cap) {
   if (cap > 0) out[0] = '\0';
   load_fbs_framework();
@@ -552,7 +567,7 @@ static int query_frontmost_bundle(char* out, size_t cap) {
         }
         if (!msg_bool0(el, "isUIApplicationElement")) continue;
         const char* bid = ns_utf8(msg0(el, "bundleIdentifier"));
-        if (bid && bid[0] && strcmp(bid, "com.apple.springboard") != 0) {
+        if (bid && bid[0] && !is_springboard_bundle(bid)) {
           snprintf(out, cap, "%s", bid);
           return 1;
         }
@@ -575,7 +590,7 @@ static int query_frontmost_bundle(char* out, size_t cap) {
     if (!cf_bid) return 0;
     bool got = CFStringGetCString(cf_bid, out, (long)cap, CF_STRING_ENCODING_UTF8) != 0;
     CFRelease(cf_bid);
-    if (!got || !out[0] || strcmp(out, "com.apple.springboard") == 0) return 0;
+    if (!got || !out[0] || is_springboard_bundle(out)) return 0;
     return 1;
   }
   return -1;
@@ -597,10 +612,12 @@ static void foreground_watch_work(void* ctx) {
   int seen_fg = 0;
   int sb_streak = 0;
   int unknown_streak = 0;
+  int retried_open = 0;
 
   for (;;) {
-    usleep(350000);
-    elapsed_ms += 350;
+    long step_ms = seen_fg ? 350 : 150;
+    usleep((unsigned int)(step_ms * 1000));
+    elapsed_ms += step_ms;
     if (g_watch_gen != my_gen) return;
 
     void* pool = objc_autoreleasePoolPush();
@@ -628,7 +645,17 @@ static void foreground_watch_work(void* ctx) {
         write_foreground("EXITED", target, ms_buf);
         return;
       }
-      if (!seen_fg && elapsed_ms >= 12000 && sb_streak >= 3) {
+      if (!seen_fg && !retried_open && elapsed_ms >= 1800 && sb_streak >= 3) {
+        retried_open = 1;
+        log_msg("retrying launch while still on SpringBoard: %s (%ld ms)", target, elapsed_ms);
+        if (g_watch_gen != my_gen) return;
+        int fbs_avail = 0;
+        if (!try_open_with_fbs(target, &fbs_avail) && !fbs_avail) {
+          try_open_with_ls(target);
+        }
+        if (g_watch_gen != my_gen) return;
+        sb_streak = 0;
+      } else if (!seen_fg && elapsed_ms >= 9000 && sb_streak >= 3) {
         char ms_buf[32];
         snprintf(ms_buf, sizeof ms_buf, "%ld", elapsed_ms);
         log_msg("app failed to enter foreground: %s (%ld ms)", target, elapsed_ms);

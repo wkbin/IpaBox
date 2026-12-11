@@ -66,6 +66,7 @@ public final class ContainerActivity extends Activity {
     private String sessionAppName;
     private long launchOverlayShownAtMs;
     private long launchDispatchedAtMs;
+    private long launchOkAtMs;
     private View edgeHandle;
     private LinearLayout controlPill;
     private TextView fpsLabel;
@@ -356,6 +357,38 @@ public final class ContainerActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (sessionBundleId == null && pendingBundleId == null) {
+            finish();
+            return;
+        }
+        if (sessionBundleId != null && pendingBundleId == null && ContainerBridge.hasDirectLaunchDaemon(this)) {
+            String fg = ContainerBridge.readForegroundState(getApplicationContext());
+            if (fg != null) {
+                String exitedPrefix = "EXITED " + sessionBundleId;
+                String crashedPrefix = "CRASHED " + sessionBundleId;
+                if (fg.equals(crashedPrefix) || fg.startsWith(crashedPrefix + " ")) {
+                    sessionBundleId = null;
+                    finish();
+                    return;
+                }
+                if (fg.equals(exitedPrefix) || fg.startsWith(exitedPrefix + " ")) {
+                    long elapsedMs = parseElapsedMs(fg, exitedPrefix);
+                    if (elapsedMs >= 0 && elapsedMs < 2500L) {
+                        sessionBundleId = null;
+                        finish();
+                        return;
+                    }
+                    showLaunchOverlay(sessionBundleId, sessionAppName);
+                    pendingBundleId = sessionBundleId;
+                } else {
+                    fpsHandler.removeCallbacks(pollForegroundState);
+                    fpsHandler.post(pollForegroundState);
+                }
+            } else {
+                fpsHandler.removeCallbacks(pollForegroundState);
+                fpsHandler.post(pollForegroundState);
+            }
+        }
         activityStarted = true;
         kernelReadyForLaunch = false;
         final android.content.Context app = getApplicationContext();
@@ -498,8 +531,17 @@ public final class ContainerActivity extends Activity {
             String okPrefix = "OK " + target;
             String failPrefix = "FAIL " + target;
             if (result != null && (result.equals(okPrefix) || result.startsWith(okPrefix + " "))) {
-                fpsHandler.removeCallbacks(fadeOutOverlayTask);
-                fpsHandler.postDelayed(fadeOutOverlayTask, 80L);
+                if (launchOkAtMs == 0L) launchOkAtMs = SystemClock.uptimeMillis();
+                String fg = ContainerBridge.readForegroundState(getApplicationContext());
+                if (fg != null && (fg.equals("ACTIVE " + target) || fg.startsWith("ACTIVE " + target + " "))) {
+                    fadeOutLaunchOverlay();
+                    return;
+                }
+                if (fg == null && SystemClock.uptimeMillis() - launchOkAtMs >= 1500L) {
+                    fadeOutLaunchOverlay();
+                    return;
+                }
+                fpsHandler.postDelayed(this, 50L);
                 return;
             }
             if (result != null && (result.equals(failPrefix) || result.startsWith(failPrefix + " "))) {
@@ -512,8 +554,14 @@ public final class ContainerActivity extends Activity {
                 finish();
                 return;
             }
-            if (launchDispatchedAtMs > 0 && SystemClock.uptimeMillis() - launchDispatchedAtMs >= 8000L) {
-                fadeOutLaunchOverlay();
+            if (launchDispatchedAtMs > 0 && SystemClock.uptimeMillis() - launchDispatchedAtMs >= 12000L) {
+                String label = (activeLaunchAppName != null && !activeLaunchAppName.isEmpty()) ? activeLaunchAppName : target;
+                Log.w("IpaBox", target + " launch timed out without foreground, returning to IpaBox");
+                sessionBundleId = null;
+                hideLaunchOverlayImmediate();
+                Toast.makeText(ContainerActivity.this,
+                        getString(R.string.app_crashed_on_launch, label), Toast.LENGTH_LONG).show();
+                finish();
                 return;
             }
             fpsHandler.postDelayed(this, 50L);
@@ -560,7 +608,7 @@ public final class ContainerActivity extends Activity {
                     return;
                 }
             }
-            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) ? 150L : 400L;
+            long nextPoll = (launchOverlay != null && launchOverlay.getVisibility() == View.VISIBLE) ? 50L : 400L;
             fpsHandler.postDelayed(this, nextPoll);
         }
     };
@@ -583,11 +631,6 @@ public final class ContainerActivity extends Activity {
         overlay.setClickable(true);
         overlay.setFocusable(true);
         overlay.setVisibility(View.GONE);
-        overlay.setOnClickListener(v -> {
-            if (SystemClock.uptimeMillis() - launchOverlayShownAtMs >= 1500L) {
-                fadeOutLaunchOverlay();
-            }
-        });
 
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
@@ -637,6 +680,7 @@ public final class ContainerActivity extends Activity {
         activeLaunchAppName = appName;
         launchOverlayShownAtMs = SystemClock.uptimeMillis();
         launchDispatchedAtMs = 0L;
+        launchOkAtMs = 0L;
         String label = (appName != null && !appName.isEmpty()) ? appName : bundleId;
         launchIconView.setImageDrawable(null);
         launchIconView.setVisibility(View.GONE);
@@ -649,7 +693,7 @@ public final class ContainerActivity extends Activity {
     private void startLaunchPolling(String bundleId) {
         if (ContainerBridge.hasDirectLaunchDaemon(this) && sessionBundleId != null) {
             fpsHandler.removeCallbacks(pollForegroundState);
-            fpsHandler.postDelayed(pollForegroundState, 150L);
+            fpsHandler.postDelayed(pollForegroundState, 50L);
         }
         if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
         if (activeLaunchBundleId != null && !activeLaunchBundleId.equals(bundleId)) return;
@@ -665,6 +709,7 @@ public final class ContainerActivity extends Activity {
         if (launchOverlay == null || launchOverlay.getVisibility() != View.VISIBLE) return;
         activeLaunchBundleId = null;
         launchDispatchedAtMs = 0L;
+        launchOkAtMs = 0L;
         launchOverlay.animate()
                 .alpha(0f)
                 .setDuration(120L)
@@ -682,6 +727,7 @@ public final class ContainerActivity extends Activity {
         fpsHandler.removeCallbacks(fadeOutOverlayTask);
         activeLaunchBundleId = null;
         launchDispatchedAtMs = 0L;
+        launchOkAtMs = 0L;
         if (launchOverlay != null) {
             launchOverlay.animate().cancel();
             launchOverlay.setVisibility(View.GONE);

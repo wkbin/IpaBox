@@ -37,6 +37,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private final Runnable idleDisplayMode = this::checkIdleDisplayMode;
     private static final long IDLE_VRR_MS = 1000;
     private static final float TOP_EDGE_GUARD_FRACTION = 0.048f;
+    private static final float BOTTOM_EDGE_GUARD_FRACTION = 0.028f;
     private static final float DEFAULT_ASPECT = 1170f / 2532f;
     private static final int MAX_FINGERS = 5;
     private static final float GESTURE_EXCLUSION_HEIGHT_DP = 200f;
@@ -579,8 +580,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                     hasScreen = screen.height() > 0f;
                     ny = hasScreen ? (e.getY(i) - screen.top) / screen.height() : 1f;
                 }
-                // Let Android's status-bar pull-down pass through without triggering iOS Control Center / Lock Screen.
-                if (action == MotionEvent.ACTION_DOWN && hasScreen && ny < TOP_EDGE_GUARD_FRACTION) {
+                // Let Android top/bottom system gestures pass through without triggering iOS Control Center, Lock Screen, or Home Bar.
+                if (action == MotionEvent.ACTION_DOWN && hasScreen
+                        && (ny < TOP_EDGE_GUARD_FRACTION || ny > 1f - BOTTOM_EDGE_GUARD_FRACTION)) {
                     return false;
                 }
                 boostDisplayMode();
