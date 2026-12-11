@@ -2,26 +2,30 @@
 
 package dev.ipabox.app;
 
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
+import android.graphics.RectF;
 
 /**
- * Animated cube-container splash drawn cleanly on PanelView while the container initializes.
+ * Animated IpaBox logo splash drawn cleanly on PanelView while the container initializes.
  */
 final class BootAnimation {
     static final float INTRO = 2.0f;
     static final float WIDTH = 200, TOP = -100, BOTTOM = 90;
-    private static final int GREEN = 0xFF3DDC84, DARK = 0xFF1A6B41, LIGHT = 0xFFF5F5F7;
 
-    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Path topFace = new Path(), leftFace = new Path(), rightFace = new Path(), core = new Path();
+    private final Bitmap logo;
+    private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF badgeBounds = new RectF(-86f, -86f, 86f, 86f);
+    private final RectF logoBounds = new RectF(-108f, -108f, 108f, 108f);
 
-    BootAnimation() {
-        topFace.moveTo(0, -64); topFace.lineTo(56, -32); topFace.lineTo(0, 0); topFace.lineTo(-56, -32); topFace.close();
-        leftFace.moveTo(-56, -32); leftFace.lineTo(0, 0); leftFace.lineTo(0, 68); leftFace.lineTo(-56, 36); leftFace.close();
-        rightFace.moveTo(0, 0); rightFace.lineTo(56, -32); rightFace.lineTo(56, 36); rightFace.lineTo(0, 68); rightFace.close();
-        core.moveTo(0, -45); core.lineTo(22, -32); core.lineTo(0, -19); core.lineTo(-22, -32); core.close();
+    BootAnimation(Context context) {
+        logo = BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_launcher_foreground);
+        badgePaint.setColor(Color.WHITE);
     }
 
     void draw(Canvas c, float cx, float cy, float unit, float t) {
@@ -34,10 +38,12 @@ final class BootAnimation {
         c.scale(scale, scale);
 
         int alpha = (int) (255 * in);
-        fill.setColor(DARK); fill.setAlpha(alpha); c.drawPath(leftFace, fill);
-        fill.setColor(0xFF144E30); fill.setAlpha(alpha); c.drawPath(rightFace, fill);
-        fill.setColor(GREEN); fill.setAlpha(alpha); c.drawPath(topFace, fill);
-        fill.setColor(LIGHT); fill.setAlpha((int) (alpha * (0.75f + 0.25f * pulse))); c.drawPath(core, fill);
+        badgePaint.setAlpha(alpha);
+        c.drawRoundRect(badgeBounds, 40f, 40f, badgePaint);
+        if (logo != null) {
+            bitmapPaint.setAlpha(alpha);
+            c.drawBitmap(logo, null, logoBounds, bitmapPaint);
+        }
         c.restore();
     }
 }

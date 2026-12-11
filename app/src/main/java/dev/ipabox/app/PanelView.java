@@ -71,7 +71,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private volatile String status = "", statusDetail = "";
     private PanelLink link;
 
-    private final BootAnimation animation = new BootAnimation();
+    private final BootAnimation animation;
     private long downSince = SystemClock.uptimeMillis();
     private long splashStart;
     private long splashFade;
@@ -84,6 +84,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     PanelView(Context context) {
         super(context);
+        animation = new BootAnimation(context);
         getHolder().addCallback(this);
         textPaint.setColor(Color.LTGRAY);
         textPaint.setTextAlign(Paint.Align.CENTER);
