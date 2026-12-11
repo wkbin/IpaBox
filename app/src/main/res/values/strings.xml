@@ -37,6 +37,7 @@
     <string name="shortcut_pin_requested">Adding %1$s to Home Screen. On vivo/Xiaomi/OPPO, enable &quot;Home screen shortcuts&quot; in App Info if no prompt appears.</string>
     <string name="shortcut_updated">%1$s is already on Home Screen; icon and iOS badge updated.</string>
     <string name="shortcut_unsupported">Your Android launcher does not support pinned shortcuts.</string>
+    <string name="shortcut_app_uninstalled">This iOS app was uninstalled from IpaBox. You can remove this shortcut.</string>
     <string name="container_starting">Starting container runtime…</string>
     <string name="container_started">Container runtime is running.</string>
     <string name="container_stopping">Stopping container and saving GPU cache…</string>

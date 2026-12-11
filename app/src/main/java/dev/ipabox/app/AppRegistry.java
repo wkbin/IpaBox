@@ -159,6 +159,7 @@ final class AppRegistry {
         if (dataDir != null && dataDir.exists() && hasCanonicalParent(dataDir, dataRoot)) {
             deleteRecursively(dataDir);
         }
+        HomeShortcuts.removeForApp(c, app.bundleId);
         return true;
     }
 

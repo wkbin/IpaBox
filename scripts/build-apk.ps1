@@ -12,7 +12,7 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 
 $NativeDir = Join-Path $Root "build\native"
 $TaskName = if ($BuildType -eq "release") { ":app:assembleRelease" } else { ":app:assembleDebug" }
-$OutApk = Join-Path $Root ("build\apk\IpaBox-v0.4.5-" + $BuildType + ".apk")
+$OutApk = Join-Path $Root ("build\apk\IpaBox-v0.4.6-" + $BuildType + ".apk")
 
 if (!(Test-Path "$NativeDir\libipaboxpanel.so") -or !(Test-Path "$NativeDir\libipaboxrelay.so")) {
     throw "Missing build/native/*.so; run scripts/build-native.sh in WSL first."

@@ -160,12 +160,38 @@ final class HomeShortcuts {
             for (AppRegistry.AppInfo app : sysApps) byId.put(shortcutId(app.bundleId), app);
 
             List<ShortcutInfo> updates = new ArrayList<>();
+            List<String> reEnable = new ArrayList<>();
+            List<String> gone = new ArrayList<>();
             for (ShortcutInfo s : pinned) {
                 if (!s.getId().startsWith(ID_PREFIX)) continue;
                 AppRegistry.AppInfo app = byId.get(s.getId());
-                if (app != null) updates.add(buildShortcutInfo(c, app));
+                if (app != null) {
+                    if (!s.isEnabled()) reEnable.add(s.getId());
+                    updates.add(buildShortcutInfo(c, app));
+                } else if (s.isEnabled()) {
+                    gone.add(s.getId());
+                }
             }
+            if (!reEnable.isEmpty()) sm.enableShortcuts(reEnable);
             if (!updates.isEmpty()) sm.updateShortcuts(updates);
+            if (!gone.isEmpty()) sm.disableShortcuts(gone, c.getString(R.string.shortcut_app_uninstalled));
+        } catch (RuntimeException ignored) { }
+    }
+
+    /**
+     * Android offers apps no way to delete a pinned Home Screen shortcut; the launcher owns it.
+     * Disabling it is the supported path: launchers grey it out (many hide or drop it) and show
+     * {@code R.string.shortcut_app_uninstalled} when tapped, so it can no longer start the container.
+     */
+    static void removeForApp(Context c, String bundleId) {
+        if (bundleId == null || bundleId.isEmpty()) return;
+        try {
+            ShortcutManager sm = c.getSystemService(ShortcutManager.class);
+            if (sm == null) return;
+            List<String> ids = Collections.singletonList(shortcutId(bundleId));
+            sm.removeDynamicShortcuts(ids);
+            if (android.os.Build.VERSION.SDK_INT >= 30) sm.removeLongLivedShortcuts(ids);
+            sm.disableShortcuts(ids, c.getString(R.string.shortcut_app_uninstalled));
         } catch (RuntimeException ignored) { }
     }
 

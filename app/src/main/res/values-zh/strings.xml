@@ -37,6 +37,7 @@
     <string name="shortcut_pin_requested">已请求将「%1$s」添加到桌面。vivo/小米/OPPO 如未弹窗，请在应用权限中开启「桌面快捷方式」。</string>
     <string name="shortcut_updated">「%1$s」已在桌面，已更新图标与 iOS 角标。</string>
     <string name="shortcut_unsupported">当前系统桌面不支持创建快捷方式。</string>
+    <string name="shortcut_app_uninstalled">该 iOS 应用已从 IpaBox 卸载，可以移除这个快捷方式。</string>
     <string name="container_starting">正在后台启动容器…</string>
     <string name="container_started">容器已在后台运行。</string>
     <string name="container_stopping">正在安全停止容器并保存 GPU 管线缓存…</string>

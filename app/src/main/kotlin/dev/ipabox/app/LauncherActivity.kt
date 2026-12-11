@@ -163,6 +163,12 @@ class LauncherActivity : ComponentActivity() {
                 return
             }
             if (!bundleId.isNullOrEmpty()) {
+                val installed = AppRegistry.scanUserApps(this).any { it.bundleId == bundleId }
+                if (!installed) {
+                    HomeShortcuts.removeForApp(this, bundleId)
+                    Toast.makeText(this, R.string.shortcut_app_uninstalled, Toast.LENGTH_LONG).show()
+                    return
+                }
                 launchIosApp(this, bundleId, appName ?: bundleId)
             }
         }
