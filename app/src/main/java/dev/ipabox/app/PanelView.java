@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.Choreographer;
 import android.view.Display;
@@ -25,6 +26,12 @@ import java.nio.ByteBuffer;
  */
 final class PanelView extends SurfaceView implements SurfaceHolder.Callback, PanelLink.Listener {
     private volatile int requestedHz;
+    private int activeDisplayModeId;
+    private long lastModeCheckFrames;
+    private volatile boolean modeIdle;
+    private final Runnable idleDisplayMode = this::checkIdleDisplayMode;
+    private static final long IDLE_VRR_MS = 1000;
+    private static final float TOP_EDGE_GUARD_FRACTION = 0.048f;
     private static final float DEFAULT_ASPECT = 1170f / 2532f;
     private static final int MAX_FINGERS = 5;
     private static final long SPLASH_AFTER_MS = 300, SPLASH_FADE_MS = 500;
@@ -246,6 +253,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         }
         if (resized) layoutScreen(getWidth(), getHeight());
         draw();
+        if (modeIdle && activeDisplayModeId != 0 && panelOn) {
+            post(this::boostDisplayMode);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        removeCallbacks(idleDisplayMode);
+        super.onDetachedFromWindow();
     }
 
     @Override
@@ -253,34 +269,76 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         panelOn = on;
         placeLayer();
         draw();
+        if (on) post(this::boostDisplayMode);
+        else post(() -> {
+            removeCallbacks(idleDisplayMode);
+            setPreferredDisplayMode(0);
+        });
     }
 
     @Override
     public void onRefreshRate(int hz) {
         requestedHz = hz;
         DisplayLink.frameRate(this, hz);
-        post(() -> {
-            Display display = getDisplay();
-            if (display == null || !(getContext() instanceof Activity)) return;
-            Display.Mode now = display.getMode(), best = null;
-            for (Display.Mode m : display.getSupportedModes()) {
-                if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight())
-                    continue;
-                boolean enough = m.getRefreshRate() > hz - 1, bestEnough = best != null && best.getRefreshRate() > hz - 1;
-                if (best == null || (enough && !bestEnough)
-                        || (enough == bestEnough && (enough ? m.getRefreshRate() < best.getRefreshRate()
-                                                            : m.getRefreshRate() > best.getRefreshRate())))
-                    best = m;
+        post(() -> applyDisplayMode(hz));
+    }
+
+    private void applyDisplayMode(int hz) {
+        Display display = getDisplay();
+        if (display == null || !(getContext() instanceof Activity)) return;
+        Display.Mode now = display.getMode(), best = null;
+        for (Display.Mode m : display.getSupportedModes()) {
+            if (m.getPhysicalWidth() != now.getPhysicalWidth() || m.getPhysicalHeight() != now.getPhysicalHeight())
+                continue;
+            boolean enough = m.getRefreshRate() > hz - 1, bestEnough = best != null && best.getRefreshRate() > hz - 1;
+            if (best == null || (enough && !bestEnough)
+                    || (enough == bestEnough && (enough ? m.getRefreshRate() < best.getRefreshRate()
+                                                        : m.getRefreshRate() > best.getRefreshRate())))
+                best = m;
+        }
+        if (best == null) return;
+        if (Build.VERSION.SDK_INT >= 30 && DisplayLink.LOADED && hz > 60) {
+            activeDisplayModeId = best.getModeId();
+            if (panelOn) boostDisplayMode();
+            else {
+                removeCallbacks(idleDisplayMode);
+                setPreferredDisplayMode(0);
             }
-            if (best == null) return;
-            Window window = ((Activity) getContext()).getWindow();
-            WindowManager.LayoutParams attrs = window.getAttributes();
-            if (attrs.preferredDisplayModeId == best.getModeId()
-                    && attrs.preferredRefreshRate == best.getRefreshRate()) return;
-            attrs.preferredDisplayModeId = best.getModeId();
-            attrs.preferredRefreshRate = best.getRefreshRate();
-            window.setAttributes(attrs);
-        });
+        } else {
+            activeDisplayModeId = 0;
+            removeCallbacks(idleDisplayMode);
+            setPreferredDisplayMode(best.getModeId());
+        }
+    }
+
+    private void setPreferredDisplayMode(int modeId) {
+        if (!(getContext() instanceof Activity)) return;
+        modeIdle = (modeId == 0 && activeDisplayModeId != 0);
+        Window window = ((Activity) getContext()).getWindow();
+        WindowManager.LayoutParams attrs = window.getAttributes();
+        if (attrs.preferredDisplayModeId == modeId) return;
+        attrs.preferredDisplayModeId = modeId;
+        window.setAttributes(attrs);
+    }
+
+    private void boostDisplayMode() {
+        if (activeDisplayModeId == 0 || !panelOn) return;
+        modeIdle = false;
+        setPreferredDisplayMode(activeDisplayModeId);
+        lastModeCheckFrames = DisplayLink.frames();
+        removeCallbacks(idleDisplayMode);
+        postDelayed(idleDisplayMode, IDLE_VRR_MS);
+    }
+
+    private void checkIdleDisplayMode() {
+        if (activeDisplayModeId == 0) return;
+        long now = DisplayLink.frames();
+        if (panelOn && now != lastModeCheckFrames) {
+            lastModeCheckFrames = now;
+            postDelayed(idleDisplayMode, IDLE_VRR_MS);
+        } else {
+            setPreferredDisplayMode(0);
+        }
     }
 
     @Override
@@ -294,7 +352,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (wasUp) downSince = now;
         }
         if (isConnected) postDelayed(() -> { draw(); keepMoving(); }, READY_AT_LATEST_MS);
-        if (!isConnected) java.util.Arrays.fill(pointerOfFinger, -1);
+        if (!isConnected) {
+            java.util.Arrays.fill(pointerOfFinger, -1);
+            post(() -> {
+                removeCallbacks(idleDisplayMode);
+                setPreferredDisplayMode(0);
+            });
+        }
         draw();
         post(this::keepMoving);
     }
@@ -354,6 +418,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     boolean backStart(float touchX, float touchY) {
         if (!showsIos()) return false;
+        boostDisplayMode();
         if (backFinger >= 0) return true;
         int f = fingerOf(SYNTHETIC, true);
         if (f < 0) return true;
@@ -368,6 +433,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
 
     void backMove(float touchX, float touchY) {
         if (!backHeld() || backEnding) return;
+        boostDisplayMode();
         float x;
         synchronized (lock) {
             x = (touchX - screen.left) / screen.width();
@@ -443,11 +509,23 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex();
+                float ny;
+                boolean hasScreen;
+                synchronized (lock) {
+                    hasScreen = screen.height() > 0f;
+                    ny = hasScreen ? (e.getY(i) - screen.top) / screen.height() : 1f;
+                }
+                // Let Android's status-bar pull-down pass through without triggering iOS Control Center / Lock Screen.
+                if (action == MotionEvent.ACTION_DOWN && hasScreen && ny < TOP_EDGE_GUARD_FRACTION) {
+                    return false;
+                }
+                boostDisplayMode();
                 int f = fingerOf(e.getPointerId(i), true);
                 if (f >= 0) send(timeOf(e), f, PanelLink.DOWN, e.getX(i), e.getY(i));
                 break;
             }
             case MotionEvent.ACTION_MOVE:
+                boostDisplayMode();
                 for (int h = 0; h <= e.getHistorySize(); ++h) {
                     boolean last = h == e.getHistorySize();
                     long at = last ? timeOf(e) : timeOf(e, h);

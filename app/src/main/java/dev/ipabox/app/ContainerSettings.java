@@ -22,6 +22,7 @@ final class ContainerSettings {
     private static final String KEY_DEV_TOKEN = "dev_bridge_token";
     private static final String KEY_KEEP_ALIVE = "container_keep_alive";
     private static final String KEY_FLOATING_BAR = "container_floating_bar";
+    private static final String KEY_SHOW_SYSTEM_TOOLS = "show_system_tools";
 
     private ContainerSettings() { }
 
@@ -83,6 +84,14 @@ final class ContainerSettings {
 
     static void setFloatingBarEnabled(Context c, boolean enabled) {
         prefs(c).edit().putBoolean(KEY_FLOATING_BAR, enabled).apply();
+    }
+
+    static boolean isShowSystemToolsEnabled(Context c) {
+        return prefs(c).getBoolean(KEY_SHOW_SYSTEM_TOOLS, true);
+    }
+
+    static void setShowSystemToolsEnabled(Context c, boolean enabled) {
+        prefs(c).edit().putBoolean(KEY_SHOW_SYSTEM_TOOLS, enabled).apply();
     }
 
     static synchronized String getDevBridgeToken(Context c) {

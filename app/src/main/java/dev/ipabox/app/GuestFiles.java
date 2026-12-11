@@ -33,10 +33,23 @@ final class GuestFiles {
         installDaemons(c, root);
         daemonJobs(c, root);
         shallowFramebuffer(root);
+        timeZone(root);
         registry(c, root);
     }
 
     static boolean needsDaemonUpdate(Context c, File root) {
+        byte[] audioDriver = readApkAsset(c, "assets/audio/iDroidAudio.driver/iDroidAudio");
+        if (audioDriver != null) {
+            File targetAudio = new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver/iDroidAudio");
+            try {
+                if (!targetAudio.isFile() || targetAudio.length() != audioDriver.length
+                        || !Arrays.equals(audioDriver, readAll(targetAudio))) {
+                    return true;
+                }
+            } catch (IOException e) {
+                return true;
+            }
+        }
         if (!new File(root, "usr/libexec/idroid-dns").exists()) {
             try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
                 if (apk.getEntry("assets/daemons/idroid-dns") != null) return true;
@@ -100,6 +113,29 @@ final class GuestFiles {
             if (!fresh.renameTo(f)) throw new IOException("cannot put " + f + " in place");
         } catch (IOException e) {
             Log.w(TAG, "cannot set CAEnableDeepFramebuffer", e);
+        }
+    }
+
+    private static void timeZone(File root) {
+        String zone = java.util.TimeZone.getDefault().getID();
+        if (!zone.matches("[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*")) return;
+        if (!new File(root, "usr/share/zoneinfo.default/" + zone).isFile()) {
+            Log.w(TAG, "iOS's zone data has no " + zone + ": time zone stays as it is");
+            return;
+        }
+        File link = new File(root, "private/var/db/timezone/localtime");
+        String target = "/var/db/timezone/zoneinfo/" + zone;
+        try {
+            if (target.equals(android.system.Os.readlink(link.getPath()))) return;
+        } catch (android.system.ErrnoException ignored) { }
+        try {
+            File fresh = new File(link.getPath() + ".new");
+            fresh.delete();
+            link.getParentFile().mkdirs();
+            android.system.Os.symlink(target, fresh.getPath());
+            android.system.Os.rename(fresh.getPath(), link.getPath());
+        } catch (android.system.ErrnoException e) {
+            Log.w(TAG, "cannot set iOS's time zone", e);
         }
     }
 

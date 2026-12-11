@@ -40,14 +40,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.AddToHomeScreen
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -83,6 +90,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -165,7 +173,8 @@ class LauncherActivity : ComponentActivity() {
                 return
             }
             if (!bundleId.isNullOrEmpty()) {
-                val installed = AppRegistry.scanUserApps(this).any { it.bundleId == bundleId }
+                val installed = AppRegistry.scanUserApps(this).any { it.bundleId == bundleId } ||
+                    AppRegistry.scanSystemApps(this).any { it.bundleId == bundleId }
                 if (!installed) {
                     HomeShortcuts.removeForApp(this, bundleId)
                     Toast.makeText(this, R.string.shortcut_app_uninstalled, Toast.LENGTH_LONG).show()
@@ -288,7 +297,9 @@ private data class LauncherSnapshot(
     val setupNeeded: Boolean = false,
     val running: Boolean = false,
     val gpuEnabled: Boolean = true,
+    val showSystemTools: Boolean = true,
     val userApps: List<AppRegistry.AppInfo> = emptyList(),
+    val systemApps: List<AppRegistry.AppInfo> = emptyList(),
 )
 
 private fun launchIosApp(context: Context, bundleId: String, displayName: String) {
@@ -367,16 +378,20 @@ private fun LauncherScreen(
             val setupNeeded = Setup.needed(appContext)
             val running = !setupNeeded && Kernel.isRunning()
             val gpu = ContainerSettings.isGpuEnabled(appContext)
+            val showSystemTools = ContainerSettings.isShowSystemToolsEnabled(appContext)
             val userApps = if (setupNeeded) emptyList() else AppRegistry.scanUserApps(appContext)
+            val systemApps = if (setupNeeded || !showSystemTools) emptyList() else AppRegistry.scanSystemApps(appContext)
             if (!setupNeeded) {
-                HomeShortcuts.syncShortcuts(appContext, userApps, emptyList())
+                HomeShortcuts.syncShortcuts(appContext, userApps, systemApps)
             }
             LauncherSnapshot(
                 loaded = true,
                 setupNeeded = setupNeeded,
                 running = running,
                 gpuEnabled = gpu,
+                showSystemTools = showSystemTools,
                 userApps = userApps,
+                systemApps = systemApps,
             )
         }
         state = next
@@ -518,6 +533,19 @@ private fun LauncherScreen(
                         )
                     }
                 }
+                if (state.showSystemTools && state.systemApps.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        SectionHeader(stringResource(R.string.section_system_tools))
+                    }
+                    items(state.systemApps, key = { "sys_${it.bundleId}" }) { app ->
+                        IosAppCard(
+                            app = app,
+                            onLaunch = { launchIosApp(context, app.bundleId, app.displayName) },
+                            onPinHome = { HomeShortcuts.pinToHomeScreen(activity, app) },
+                            onManage = { selectedAppMenu = app },
+                        )
+                    }
+                }
             }
         }
     }
@@ -600,24 +628,26 @@ private fun LauncherScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.app_clear_data))
                     }
-                    OutlinedButton(
-                        onClick = {
-                            selectedAppMenu = null
-                            pendingConfirm = app to AppConfirmAction.UNINSTALL
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.app_uninstall),
-                            color = MaterialTheme.colorScheme.error,
-                        )
+                    if (!app.system) {
+                        OutlinedButton(
+                            onClick = {
+                                selectedAppMenu = null
+                                pendingConfirm = app to AppConfirmAction.UNINSTALL
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.app_uninstall),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
                 }
             },
@@ -1147,6 +1177,33 @@ private fun IosAppCard(
                                 .align(Alignment.BottomStart)
                                 .clip(RoundedCornerShape(11.dp)),
                         )
+                    } else if (app.system) {
+                        val sysIcon = systemToolVectorIcon(app.bundleId)
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .align(Alignment.BottomStart)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(Color(HomeShortcuts.tileColor(app.bundleId))),
+                        ) {
+                            if (sysIcon != null) {
+                                Icon(
+                                    imageVector = sysIcon,
+                                    contentDescription = app.displayName,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            } else {
+                                val initial = if (app.displayName.isEmpty()) "?" else app.displayName.take(1).uppercase()
+                                Text(
+                                    text = initial,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                        }
                     } else {
                         val initial = if (app.displayName.isEmpty()) "?" else app.displayName.take(1).uppercase()
                         Box(
@@ -1237,4 +1294,16 @@ private fun IosAppCard(
             }
         }
     }
+}
+
+private fun systemToolVectorIcon(bundleId: String): ImageVector? = when (bundleId) {
+    "com.apple.Preferences" -> Icons.Outlined.Settings
+    "com.apple.mobilesafari" -> Icons.Outlined.Language
+    "com.apple.DocumentsApp" -> Icons.Outlined.Folder
+    "com.apple.mobileslideshow" -> Icons.Outlined.PhotoLibrary
+    "com.apple.mobilenotes" -> Icons.Outlined.EditNote
+    "com.apple.mobiletimer" -> Icons.Outlined.Schedule
+    "com.apple.calculator" -> Icons.Outlined.Calculate
+    "com.apple.mobilecal" -> Icons.Outlined.CalendarMonth
+    else -> null
 }

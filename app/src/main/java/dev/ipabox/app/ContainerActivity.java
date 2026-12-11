@@ -43,6 +43,13 @@ public final class ContainerActivity extends Activity {
 
     private PanelLink link;
     private AudioLink sound;
+    private VolumeLink volume;
+    private android.media.AudioManager audio;
+    private int maxVolume = 1;
+    private float guestVolume = -1f;
+    private float sentVolume = -1f;
+    private volatile long guestAt;
+    private Thread bootWatch;
     private PanelView panel;
     private HomeReady homeReady;
     private String pendingBundleId;
@@ -104,6 +111,11 @@ public final class ContainerActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 28) configureDisplayCutout();
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
 
+        audio = getSystemService(android.media.AudioManager.class);
+        if (audio != null) {
+            maxVolume = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+        }
+
         panel = new PanelView(this);
         link = new PanelLink(panel);
         panel.setLink(link);
@@ -159,6 +171,14 @@ public final class ContainerActivity extends Activity {
                 if (bundleId.equals(info.bundleId)) {
                     matched = info;
                     break;
+                }
+            }
+            if (matched == null) {
+                for (AppRegistry.AppInfo info : AppRegistry.scanSystemApps(app)) {
+                    if (bundleId.equals(info.bundleId)) {
+                        matched = info;
+                        break;
+                    }
                 }
             }
             String label = (fallbackName != null && !fallbackName.isEmpty())
@@ -359,20 +379,95 @@ public final class ContainerActivity extends Activity {
             homeReady.start();
             if (state == Kernel.State.FAILED) {
                 runOnUiThread(this::hideLaunchOverlayImmediate);
-                panel.setStatus(app.getString(R.string.status_failed), app.getString(R.string.status_failed_detail));
+                String why = Kernel.why(app);
+                panel.setStatus(app.getString(R.string.status_failed),
+                        why != null ? why : app.getString(R.string.status_failed_detail));
             } else if (first) {
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));
             }
+            if (state == Kernel.State.RUNNING && Kernel.started()) watchBoot(app);
         }, "boot").start();
         link.start();
-        sound = new AudioLink();
+        sound = new AudioLink(this);
         sound.start();
+        volume = new VolumeLink(new java.io.File(getFilesDir(), "volume.sock").getPath(), this::onGuestVolume);
+        volume.start();
+        if (audio != null) {
+            audio.registerAudioDeviceCallback(deviceCallback, volumeHandler);
+            volumeHandler.postDelayed(volumePoll, 1000L);
+        }
+    }
+
+    private void watchBoot(android.content.Context app) {
+        if (bootWatch != null && bootWatch.isAlive()) return;
+        bootWatch = new Thread(() -> {
+            for (int i = 0; i < 150 && activityStarted; i++) {
+                SystemClock.sleep(2000L);
+                if (!activityStarted) return;
+                if (!Kernel.ended()) continue;
+                String why = Kernel.why(app);
+                runOnUiThread(this::hideLaunchOverlayImmediate);
+                panel.setStatus(app.getString(R.string.status_failed),
+                        why != null ? why : app.getString(R.string.status_failed_detail));
+                return;
+            }
+        }, "boot-watch");
+        bootWatch.start();
+    }
+
+    private final Handler volumeHandler = new Handler(Looper.getMainLooper());
+    private final Runnable volumePoll = new Runnable() {
+        @Override
+        public void run() {
+            if (!activityStarted || audio == null) return;
+            float v = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) / (float) maxVolume;
+            boolean landing = SystemClock.uptimeMillis() - guestAt < 1500L;
+            if (!landing && (sentVolume < 0f || Math.abs(v - sentVolume) > 0.5f / maxVolume)) {
+                sentVolume = v;
+                VolumeLink l = volume;
+                if (l != null) l.set(v);
+            }
+            volumeHandler.postDelayed(this, 1000L);
+        }
+    };
+
+    private final android.media.AudioDeviceCallback deviceCallback = new android.media.AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] added) { applyGuestVolume(); }
+        @Override public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] removed) { applyGuestVolume(); }
+    };
+
+    private void onGuestVolume(float v) {
+        guestVolume = v;
+        guestAt = SystemClock.uptimeMillis();
+        sentVolume = v;
+        applyGuestVolume();
+    }
+
+    private void applyGuestVolume() {
+        float v = guestVolume;
+        if (v < 0f || audio == null) return;
+        int step = Math.round(v * maxVolume);
+        if (step < 0) step = 0;
+        if (step > maxVolume) step = maxVolume;
+        if (audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) != step) {
+            audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, step, 0);
+        }
     }
 
     @Override
     protected void onStop() {
         activityStarted = false;
         kernelReadyForLaunch = false;
+        if (bootWatch != null) {
+            bootWatch.interrupt();
+            bootWatch = null;
+        }
+        volumeHandler.removeCallbacks(volumePoll);
+        if (audio != null) audio.unregisterAudioDeviceCallback(deviceCallback);
+        if (volume != null) {
+            volume.stop();
+            volume = null;
+        }
         fpsHandler.removeCallbacks(fpsTick);
         fpsHandler.removeCallbacks(pollLaunchResult);
         fpsHandler.removeCallbacks(pollForegroundState);

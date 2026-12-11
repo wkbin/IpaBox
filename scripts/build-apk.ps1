@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 param(
     [ValidateSet("release", "debug")][string]$BuildType = "release",
-    [string]$UpstreamApk = "c:\work2\IpaBox\build\upstream\iDroid-a5770db.apk",
+    [string]$UpstreamApk = "c:\work2\IpaBox\build\upstream\iDroid-b3ab055.apk",
     [string]$GpuNativeDir = "c:\work2\IpaBox\build\gpu-native-v050",
     [string]$DaemonBin = "c:\work2\IpaBox\build\guest\ipabox-daemon"
 )
@@ -12,7 +12,7 @@ $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
 
 $NativeDir = Join-Path $Root "build\native"
 $TaskName = if ($BuildType -eq "release") { ":app:assembleRelease" } else { ":app:assembleDebug" }
-$OutApk = Join-Path $Root ("build\apk\IpaBox-v0.5.1-" + $BuildType + ".apk")
+$OutApk = Join-Path $Root ("build\apk\IpaBox-v0.5.2-" + $BuildType + ".apk")
 
 if (!(Test-Path "$NativeDir\libipaboxpanel.so") -or !(Test-Path "$NativeDir\libipaboxrelay.so")) {
     throw "Missing build/native/*.so; run scripts/build-native.sh in WSL first."

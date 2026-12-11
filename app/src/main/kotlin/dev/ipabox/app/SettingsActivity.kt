@@ -231,6 +231,7 @@ private fun SettingsScreen(
             when (page) {
                 SettingsActivity.Page.MAIN -> {
                     var keepAlive by remember { mutableStateOf(ContainerSettings.isKeepAliveEnabled(context)) }
+                    var showSystemTools by remember { mutableStateOf(ContainerSettings.isShowSystemToolsEnabled(context)) }
                     var storageStats by remember { mutableStateOf<AppRegistry.StorageStats?>(null) }
                     var gpuEnabled by remember { mutableStateOf(ContainerSettings.isGpuEnabled(context)) }
                     var hzEnabled by remember { mutableStateOf(ContainerSettings.isHighRefreshEnabled(context)) }
@@ -302,6 +303,16 @@ private fun SettingsScreen(
                                 } else {
                                     ContainerKeepAliveService.stop(context)
                                 }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.settings_show_system_tools),
+                            detail = stringResource(R.string.settings_show_system_tools_detail),
+                            checked = showSystemTools,
+                            onCheckedChange = { on ->
+                                showSystemTools = on
+                                ContainerSettings.setShowSystemToolsEnabled(context, on)
                             },
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 16.dp))

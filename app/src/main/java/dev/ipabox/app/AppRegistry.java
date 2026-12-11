@@ -74,16 +74,39 @@ final class AppRegistry {
                 "com.apple.mobilesafari",
                 "com.apple.DocumentsApp",
                 "com.apple.mobileslideshow",
-                "com.apple.mobilecal",
-                "com.apple.mobilenotes"
+                "com.apple.mobilenotes",
+                "com.apple.mobiletimer",
+                "com.apple.calculator",
+                "com.apple.mobilecal"
         );
         for (File item : items) {
             if (!item.isDirectory() || !item.getName().endsWith(".app")) continue;
             AppInfo info = readApp(item, item, true);
-            if (info != null && preferred.contains(info.bundleId)) apps.add(info);
+            if (info == null) continue;
+            int idx = preferred.indexOf(info.bundleId);
+            if (idx < 0) continue;
+            String friendly = systemToolLabel(c, info.bundleId, info.displayName);
+            apps.add(new AppInfo(info.bundleId, friendly, info.version, info.bundleDir,
+                    info.containerDir, info.icon, true));
         }
-        Collections.sort(apps, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));
+        Collections.sort(apps, (a, b) -> Integer.compare(preferred.indexOf(a.bundleId), preferred.indexOf(b.bundleId)));
         return apps;
+    }
+
+    private static String systemToolLabel(Context c, String bundleId, String fallback) {
+        int resId = 0;
+        switch (bundleId) {
+            case "com.apple.Preferences": resId = R.string.sys_app_settings; break;
+            case "com.apple.mobilesafari": resId = R.string.sys_app_safari; break;
+            case "com.apple.DocumentsApp": resId = R.string.sys_app_files; break;
+            case "com.apple.mobileslideshow": resId = R.string.sys_app_photos; break;
+            case "com.apple.mobilenotes": resId = R.string.sys_app_notes; break;
+            case "com.apple.mobiletimer": resId = R.string.sys_app_clock; break;
+            case "com.apple.calculator": resId = R.string.sys_app_calculator; break;
+            case "com.apple.mobilecal": resId = R.string.sys_app_calendar; break;
+            default: break;
+        }
+        return resId != 0 ? c.getString(resId) : fallback;
     }
 
     static File findDataContainer(Context c, String bundleId) {

@@ -12,8 +12,10 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -47,6 +49,7 @@ final class Kernel {
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return false;
         int self = android.os.Process.myPid();
+        int uid = android.os.Process.myUid();
         for (File e : entries) {
             int pid;
             try {
@@ -56,6 +59,7 @@ final class Kernel {
             }
             if (pid == self) continue;
             try {
+                if (Os.stat(e.getPath()).st_uid != uid) continue;
                 String exe = Os.readlink("/proc/" + pid + "/exe");
                 if (exe.endsWith("/" + GpuHost.HOST)) return true;
             } catch (ErrnoException ignored) { }
@@ -119,6 +123,37 @@ final class Kernel {
         }
     }
 
+    static boolean started() {
+        return process != null;
+    }
+
+    static boolean ended() {
+        return process != null && !process.isAlive();
+    }
+
+    static String why(Context c) {
+        File log = new File(home(c), "ikernel.log");
+        final int tail = 64 * 1024;
+        try (RandomAccessFile f = new RandomAccessFile(log, "r")) {
+            long from = Math.max(0, f.length() - tail);
+            f.seek(from);
+            byte[] b = new byte[(int) (f.length() - from)];
+            f.readFully(b);
+            String[] lines = new String(b, StandardCharsets.UTF_8).split("\n");
+            for (int i = lines.length - 1; i >= 0; i--) {
+                String line = lines[i].trim();
+                if (line.isEmpty()) continue;
+                if (line.contains("guest breakpoint") || line.contains("exits, status")
+                        || line.contains("panic") || line.contains("abort")) {
+                    return line.length() > 200 ? line.substring(0, 200) : line;
+                }
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "cannot read the end of " + log, e);
+        }
+        return null;
+    }
+
     static List<String> lines(File f) {
         List<String> args = new ArrayList<>();
         if (!f.exists()) return args;
@@ -159,6 +194,7 @@ final class Kernel {
         File[] entries = new File("/proc").listFiles();
         if (entries == null) return;
         int self = android.os.Process.myPid();
+        int uid = android.os.Process.myUid();
         List<Integer> hosts = new ArrayList<>();
         for (File e : entries) {
             int pid;
@@ -168,6 +204,11 @@ final class Kernel {
                 continue;
             }
             if (pid == self) continue;
+            try {
+                if (Os.stat(e.getPath()).st_uid != uid) continue;
+            } catch (ErrnoException x) {
+                continue;
+            }
             try {
                 String exe = Os.readlink("/proc/" + pid + "/exe");
                 if (exe.endsWith("/libikernel.so")) {

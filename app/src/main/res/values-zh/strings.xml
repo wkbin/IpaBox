@@ -262,4 +262,15 @@
     <string name="direct_launch_failed">直启 %1$s 失败（%2$s），可在容器内手动打开。</string>
     <string name="app_exited_unexpectedly">%1$s 已意外退出。</string>
     <string name="app_crashed_on_launch">%1$s 启动时闪退，可在「设置 → 分享诊断日志」中查看原因。</string>
+    <string name="section_system_tools">常用 iOS 系统工具</string>
+    <string name="settings_show_system_tools">在主页显示常用 iOS 工具</string>
+    <string name="settings_show_system_tools_detail">在主页底部显示实用的系统应用（设置、Safari、文件、照片、备忘录、时钟等）</string>
+    <string name="sys_app_settings">设置</string>
+    <string name="sys_app_safari">Safari 浏览器</string>
+    <string name="sys_app_files">文件</string>
+    <string name="sys_app_photos">照片</string>
+    <string name="sys_app_notes">备忘录</string>
+    <string name="sys_app_clock">时钟</string>
+    <string name="sys_app_calculator">计算器</string>
+    <string name="sys_app_calendar">日历</string>
 </resources>

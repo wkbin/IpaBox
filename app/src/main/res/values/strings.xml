@@ -262,4 +262,15 @@
     <string name="direct_launch_failed">Direct launch failed for %1$s (%2$s). You can open it manually inside the container.</string>
     <string name="app_exited_unexpectedly">%1$s exited unexpectedly.</string>
     <string name="app_crashed_on_launch">%1$s closed during launch. Check Settings → Share logs for details.</string>
+    <string name="section_system_tools">Built-in iOS Tools</string>
+    <string name="settings_show_system_tools">Show built-in iOS tools</string>
+    <string name="settings_show_system_tools_detail">Show useful system apps (Settings, Safari, Files, Photos, Notes, Clock) on IpaBox home</string>
+    <string name="sys_app_settings">Settings</string>
+    <string name="sys_app_safari">Safari</string>
+    <string name="sys_app_files">Files</string>
+    <string name="sys_app_photos">Photos</string>
+    <string name="sys_app_notes">Notes</string>
+    <string name="sys_app_clock">Clock</string>
+    <string name="sys_app_calculator">Calculator</string>
+    <string name="sys_app_calendar">Calendar</string>
 </resources>
