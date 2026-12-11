@@ -4,7 +4,7 @@
     <string name="app_name">IpaBox</string>
     <string name="launcher_subtitle">iOS App Container</string>
     <string name="container_running">Running · %1$s</string>
-    <string name="container_stopped">Stopped · %1$s</string>
+    <string name="container_stopped">Standby · %1$s (auto-starts on app launch)</string>
     <string name="container_need_setup">Runtime setup needed</string>
     <string name="container_mode_gpu">Vulkan GPU</string>
     <string name="container_mode_cpu">CPU Fallback</string>

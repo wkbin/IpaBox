@@ -4,7 +4,7 @@
     <string name="app_name">IpaBox</string>
     <string name="launcher_subtitle">iOS 应用容器</string>
     <string name="container_running">运行中 · %1$s</string>
-    <string name="container_stopped">已停止 · %1$s</string>
+    <string name="container_stopped">待机中 · %1$s（点击应用自动启动）</string>
     <string name="container_need_setup">需要初始化运行时</string>
     <string name="container_mode_gpu">Vulkan GPU 加速</string>
     <string name="container_mode_cpu">CPU 软渲染</string>

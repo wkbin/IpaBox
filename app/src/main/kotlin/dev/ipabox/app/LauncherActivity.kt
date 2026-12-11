@@ -485,18 +485,6 @@ private fun LauncherScreen(
                         otaInitialUrl = ""
                         showOtaDialog = true
                     },
-                    onStartContainer = {
-                        ensureKeepAliveNotificationPermission()
-                        Toast.makeText(context, R.string.container_starting, Toast.LENGTH_SHORT).show()
-                        scope.launch(Dispatchers.IO) {
-                            val result = Kernel.boot(appContext)
-                            withContext(Dispatchers.Main) {
-                                val msg = if (result == Kernel.State.FAILED) R.string.status_failed else R.string.container_started
-                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                onTriggerRefresh()
-                            }
-                        }
-                    },
                     onStopContainer = {
                         Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
@@ -912,7 +900,6 @@ private fun ContainerStatusCard(
     state: LauncherSnapshot,
     onImportIpa: () -> Unit,
     onInstallUrl: () -> Unit,
-    onStartContainer: () -> Unit,
     onStopContainer: () -> Unit,
 ) {
     val statusColors = IpaBoxThemeTokens.status
@@ -999,42 +986,44 @@ private fun ContainerStatusCard(
                             )
                         }
                     } else {
-                        FilledTonalButton(
-                            onClick = onStartContainer,
+                        OutlinedButton(
+                            onClick = onInstallUrl,
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
+                                imageVector = Icons.Outlined.Link,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = stringResource(R.string.btn_start_container),
+                                text = stringResource(R.string.btn_install_url),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onInstallUrl,
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Link,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.btn_install_url),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (state.running) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onInstallUrl,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Link,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.btn_install_url),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
