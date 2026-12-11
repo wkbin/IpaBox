@@ -275,4 +275,24 @@
     <string name="sys_app_clock">Clock</string>
     <string name="sys_app_calculator">Calculator</string>
     <string name="sys_app_calendar">Calendar</string>
+
+    <!-- In-app GitHub Release updater. -->
+    <string name="settings_check_update">Check for updates</string>
+    <string name="settings_check_update_detail">Current v%1$s · Check GitHub Releases</string>
+    <string name="update_checking">Checking GitHub Releases…</string>
+    <string name="update_check_failed">Update check failed: %1$s</string>
+    <string name="update_found_short">New version %1$s available</string>
+    <string name="update_up_to_date">You are already on the latest version (v%1$s).</string>
+    <string name="update_available_title">Update Available: %1$s</string>
+    <string name="update_version_change">v%1$s → %2$s</string>
+    <string name="update_no_notes">No release notes provided.</string>
+    <string name="update_downloading">Downloading %1$s / %2$s (%3$d%%)</string>
+    <string name="update_download_failed">Download failed: %1$s</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_install_now">Install Now</string>
+    <string name="update_open_release">View on GitHub</string>
+    <string name="update_skip">Skip version</string>
+    <string name="update_later">Later</string>
+    <string name="update_close">Close</string>
+    <string name="update_allow_install_hint">Please enable &quot;Install unknown apps&quot; for IpaBox, then tap Install Now.</string>
 </resources>

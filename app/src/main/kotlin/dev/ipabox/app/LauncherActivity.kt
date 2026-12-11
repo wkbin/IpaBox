@@ -339,6 +339,22 @@ private fun LauncherScreen(
     var pendingConfirm by remember { mutableStateOf<Pair<AppRegistry.AppInfo, AppConfirmAction>?>(null) }
     var showOtaDialog by remember { mutableStateOf(false) }
     var otaInitialUrl by remember { mutableStateOf("") }
+    var availableUpdate by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        delay(1500)
+        val info = withContext(Dispatchers.IO) {
+            if (!UpdateChecker.shouldAutoCheck(appContext)) return@withContext null
+            try {
+                val rel = UpdateChecker.check(appContext)
+                UpdateChecker.markAutoChecked(appContext)
+                if (rel.isNewer && !UpdateChecker.isIgnored(appContext, rel.tag)) rel else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+        if (info != null) availableUpdate = info
+    }
 
     LaunchedEffect(incomingOtaUrl) {
         if (incomingOtaUrl != null) {
@@ -706,6 +722,16 @@ private fun LauncherScreen(
                 onTriggerRefresh()
                 activity.scheduleDelayedRefresh()
             },
+        )
+    }
+
+    availableUpdate?.let { info ->
+        UpdateDialog(
+            info = info,
+            currentVersion = version,
+            allowSkip = true,
+            onDismiss = { availableUpdate = null },
+            onSkipVersion = { UpdateChecker.ignoreTag(appContext, it) },
         )
     }
 }

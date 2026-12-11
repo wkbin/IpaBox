@@ -252,6 +252,10 @@ private fun SettingsScreen(
                     var devToken by remember { mutableStateOf(ContainerSettings.getDevBridgeToken(context)) }
                     var devEndpoint by remember { mutableStateOf(DevBridgeService.bindSummary(context)) }
                     var devRunning by remember { mutableStateOf(DevBridgeService.isRunning()) }
+                    var checkingUpdate by remember { mutableStateOf(false) }
+                    var updateDetail by remember { mutableStateOf<String?>(null) }
+                    var updateError by remember { mutableStateOf<String?>(null) }
+                    var availableUpdate by remember { mutableStateOf<UpdateChecker.ReleaseInfo?>(null) }
                     val lifecycleOwner = LocalLifecycleOwner.current
 
                     val notifLauncher = rememberLauncherForActivityResult(
@@ -581,6 +585,45 @@ private fun SettingsScreen(
                     }
 
                     SettingsGroupCard {
+                        val updDetail = when {
+                            checkingUpdate -> stringResource(R.string.update_checking)
+                            updateError != null -> stringResource(R.string.update_check_failed, updateError ?: "")
+                            updateDetail != null -> updateDetail
+                            else -> stringResource(R.string.settings_check_update_detail, version)
+                        }
+                        val updColor = if (updateError != null) {
+                            IpaBoxThemeTokens.status.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        SettingsClickRow(
+                            title = stringResource(R.string.settings_check_update),
+                            detail = updDetail,
+                            detailColor = updColor,
+                            onClick = {
+                                if (checkingUpdate) return@SettingsClickRow
+                                checkingUpdate = true
+                                updateError = null
+                                scope.launch {
+                                    try {
+                                        val rel = withContext(Dispatchers.IO) { UpdateChecker.check(appContext) }
+                                        checkingUpdate = false
+                                        if (rel.isNewer) {
+                                            updateDetail = context.getString(R.string.update_found_short, rel.tag)
+                                            availableUpdate = rel
+                                        } else {
+                                            val msg = context.getString(R.string.update_up_to_date, version)
+                                            updateDetail = msg
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    } catch (e: Exception) {
+                                        checkingUpdate = false
+                                        updateError = e.message ?: e.javaClass.simpleName
+                                    }
+                                }
+                            },
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                         SettingsClickRow(
                             title = stringResource(R.string.settings_about),
                             detail = stringResource(R.string.settings_version, version),
@@ -591,6 +634,15 @@ private fun SettingsScreen(
                             title = stringResource(R.string.settings_licenses),
                             detail = "GPL-3.0-or-later",
                             onClick = { onNavigate(SettingsActivity.Page.LICENSES, null) },
+                        )
+                    }
+
+                    availableUpdate?.let { info ->
+                        UpdateDialog(
+                            info = info,
+                            currentVersion = version,
+                            allowSkip = false,
+                            onDismiss = { availableUpdate = null },
                         )
                     }
                 }
