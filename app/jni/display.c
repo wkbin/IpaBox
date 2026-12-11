@@ -16,8 +16,11 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "display_link.h"
@@ -66,7 +69,56 @@ static JavaVM* g_vm;
 static jclass g_display_link;
 static jmethodID g_on_frame_size;
 
+// Android ADPF (API 33+ / 35+): resolved dynamically so this library stays compatible with older APIs.
+typedef struct APerformanceHintManager APerformanceHintManager;
+typedef struct APerformanceHintSession APerformanceHintSession;
+static APerformanceHintManager* (*g_hint_mgr)(void);
+static APerformanceHintSession* (*g_hint_create)(APerformanceHintManager*, const int32_t*, size_t, int64_t);
+static int (*g_hint_update_target)(APerformanceHintSession*, int64_t);
+static int (*g_hint_report_work)(APerformanceHintSession*, int64_t);
+static int (*g_hint_notify_inc)(APerformanceHintSession*, int, int, const char*);
+static APerformanceHintSession* g_hint_session;
+static int64_t g_hint_target_ns = 8333333LL;  // 120 Hz default until iOS reports its rate
+static int64_t g_last_boost_ns;
+static int64_t g_last_frame_ns;
+
 enum { kIdleVrrMs = 1000 };
+
+static int64_t mono_ns(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static void hint_init_for_tid(int32_t tid) {  // g_lock held
+  static int looked;
+  if (!looked) {
+    looked = 1;
+    g_hint_mgr = (APerformanceHintManager* (*)(void))dlsym(RTLD_DEFAULT, "APerformanceHint_getManager");
+    g_hint_create = (APerformanceHintSession* (*)(APerformanceHintManager*, const int32_t*, size_t, int64_t))
+        dlsym(RTLD_DEFAULT, "APerformanceHint_createSession");
+    g_hint_update_target = (int (*)(APerformanceHintSession*, int64_t))
+        dlsym(RTLD_DEFAULT, "APerformanceHint_updateTargetWorkDuration");
+    g_hint_report_work = (int (*)(APerformanceHintSession*, int64_t))
+        dlsym(RTLD_DEFAULT, "APerformanceHint_reportActualWorkDuration");
+    g_hint_notify_inc = (int (*)(APerformanceHintSession*, int, int, const char*))
+        dlsym(RTLD_DEFAULT, "APerformanceHint_notifyWorkloadIncrease");
+  }
+  if (!g_hint_mgr || !g_hint_create || g_hint_session) return;
+  APerformanceHintManager* mgr = g_hint_mgr();
+  if (!mgr) return;
+  int64_t target = g_rate > 10.0f ? (int64_t)(1000000000.0 / g_rate) : g_hint_target_ns;
+  g_hint_target_ns = target;
+  g_hint_session = g_hint_create(mgr, &tid, 1, target);
+  if (g_hint_session) LOGI("display link: ADPF hint session active (target %lld ns)", (long long)target);
+}
+
+static APerformanceHintSession* hint_take_burst(int64_t now) {  // g_lock held
+  if (!g_hint_session || !g_hint_notify_inc) return NULL;
+  if (now - g_last_boost_ns < 80000000LL) return NULL;
+  g_last_boost_ns = now;
+  return g_hint_session;
+}
 
 static void set_rate(ASurfaceTransaction* t) {
   static void (*set_strategy)(ASurfaceTransaction*, ASurfaceControl*, float, int8_t, int8_t);
@@ -381,7 +433,14 @@ static void serve(int fd) {
         if (fence >= 0) close(fence);
         break;
       }
+      int64_t t0 = mono_ns();
       pthread_mutex_lock(&g_lock);
+      APerformanceHintSession* burst_session = NULL;
+      if (g_last_frame_ns > 0 && t0 - g_last_frame_ns > 50000000LL) {
+        burst_session = hint_take_burst(t0);
+      }
+      g_last_frame_ns = t0;
+      APerformanceHintSession* report_session = g_hint_session;
       struct Buffer* b = NULL;
       for (int i = 0; i < kBuffers; ++i)
         if (g_buffers[i].buffer && g_buffers[i].id == id) b = &g_buffers[i];
@@ -392,10 +451,20 @@ static void serve(int fd) {
         resized = g_size_changed;
         g_size_changed = 0;
         pthread_mutex_unlock(&g_lock);
+        if (burst_session && g_hint_notify_inc) g_hint_notify_inc(burst_session, 1, 1, "ipabox-frame");
+        if (report_session && g_hint_report_work) {
+          int64_t dt = mono_ns() - t0;
+          if (dt > 0) g_hint_report_work(report_session, dt);
+        }
         if (resized) tell_frame_size();
       } else {
         const struct FrameRelease frame = {.generation = g_generation, .seq = p.c};
         pthread_mutex_unlock(&g_lock);
+        if (burst_session && g_hint_notify_inc) g_hint_notify_inc(burst_session, 1, 1, "ipabox-frame");
+        if (report_session && g_hint_report_work) {
+          int64_t dt = mono_ns() - t0;
+          if (dt > 0) g_hint_report_work(report_session, dt);
+        }
         if (acknowledge(&frame, -1, wait_release(fence, -1), NULL) == EAGAIN)
           acknowledge(&frame, -1, 0, NULL);
         if (fence >= 0) close(fence);
@@ -432,6 +501,10 @@ static void serve(int fd) {
 
 static void* listen_main(void* arg) {
   (void)arg;
+  setpriority(PRIO_PROCESS, 0, -8);
+  pthread_mutex_lock(&g_lock);
+  hint_init_for_tid((int32_t)syscall(SYS_gettid));
+  pthread_mutex_unlock(&g_lock);
   struct sockaddr_un sa = {0};
   sa.sun_family = AF_UNIX;
   const size_t n = strlen(IPABOX_DISPLAY_LINK_NAME);
@@ -508,6 +581,13 @@ JNIEXPORT void JNICALL Java_dev_ipabox_app_DisplayLink_setFrameRate(JNIEnv* env,
   (void)cls;
   pthread_mutex_lock(&g_lock);
   g_rate = hz;
+  APerformanceHintSession* update_session = NULL;
+  int64_t update_target = 0;
+  if (hz > 10.0f) {
+    g_hint_target_ns = (int64_t)(1000000000.0 / hz);
+    update_session = g_hint_session;
+    update_target = g_hint_target_ns;
+  }
   float target = (g_rate_active && g_shown) ? g_rate : 0.0f;
   if (g_layer && target != g_rate_set) {
     ASurfaceTransaction* t = ASurfaceTransaction_create();
@@ -516,6 +596,9 @@ JNIEXPORT void JNICALL Java_dev_ipabox_app_DisplayLink_setFrameRate(JNIEnv* env,
     ASurfaceTransaction_delete(t);
   }
   pthread_mutex_unlock(&g_lock);
+  if (update_session && g_hint_update_target) {
+    g_hint_update_target(update_session, update_target);
+  }
 }
 
 JNIEXPORT void JNICALL Java_dev_ipabox_app_DisplayLink_setPanel(JNIEnv* env, jclass cls, jint left, jint top,
@@ -574,4 +657,16 @@ JNIEXPORT jlong JNICALL Java_dev_ipabox_app_DisplayLink_frameSizeNative(JNIEnv* 
   jlong size = ((jlong)(uint32_t)g_frame_width << 32) | (jlong)(uint32_t)g_frame_height;
   pthread_mutex_unlock(&g_lock);
   return size;
+}
+
+JNIEXPORT void JNICALL Java_dev_ipabox_app_DisplayLink_hintBoost(JNIEnv* env, jclass cls) {
+  (void)env;
+  (void)cls;
+  int64_t now = mono_ns();
+  pthread_mutex_lock(&g_lock);
+  APerformanceHintSession* session = hint_take_burst(now);
+  pthread_mutex_unlock(&g_lock);
+  if (session && g_hint_notify_inc) {
+    g_hint_notify_inc(session, 1, 1, "ipabox-touch");
+  }
 }

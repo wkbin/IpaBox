@@ -51,12 +51,18 @@ final class DisplayLink {
         if (view == owner) setFrameRate(hz);
     }
 
+    /** Hints Android ADPF that interactive touch/gesture work is starting. */
+    static void boost() {
+        if (LOADED) hintBoost();
+    }
+
     private static native void setSurface(Surface surface);
     private static native void setFrameRate(float hz);
     private static native void setAlpha(float alpha);
     private static native long frameCount();
     private static native long frameSizeNative();
     private static native void setPanel(int left, int top, int width, int height, boolean on);
+    private static native void hintBoost();
 
     private DisplayLink() { }
 }

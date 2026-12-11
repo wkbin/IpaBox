@@ -114,48 +114,7 @@ final class GuestFiles {
 
     static boolean needsDaemonUpdate(Context c, File root) {
         if (isUpToDate(c, root)) return false;
-        byte[] audioDriver = readApkAsset(c, "assets/audio/iDroidAudio.driver/iDroidAudio");
-        if (audioDriver != null) {
-            File targetAudio = new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver/iDroidAudio");
-            try {
-                if (!targetAudio.isFile() || targetAudio.length() != audioDriver.length
-                        || !Arrays.equals(audioDriver, readAll(targetAudio))) {
-                    return true;
-                }
-            } catch (IOException e) {
-                return true;
-            }
-        }
-        byte[] dnsBin = readApkAsset(c, "assets/daemons/idroid-dns");
-        if (dnsBin != null) {
-            File targetDns = new File(root, "usr/libexec/idroid-dns");
-            try {
-                if (!targetDns.isFile() || targetDns.length() != dnsBin.length
-                        || !Arrays.equals(dnsBin, readAll(targetDns))) {
-                    return true;
-                }
-            } catch (IOException e) {
-                return true;
-            }
-        }
-        if (!new File(root, "System/Library/MediaCapture/ISP.mediacapture").isFile()) {
-            try (ZipFile apk = new ZipFile(c.getApplicationInfo().sourceDir)) {
-                if (apk.getEntry("assets/camera/ISP.mediacapture") != null
-                        && CameraLink.capabilities(c).length() > 0) {
-                    return true;
-                }
-            } catch (Exception ignored) { }
-        }
-        if (!ContainerBridge.hasDirectLaunchDaemon(c)) return false;
-        byte[] bytes = readApkAsset(c, "assets/daemon/ipabox-daemon");
-        if (bytes == null) return false;
-        File target = new File(root, "usr/libexec/idroid-installd");
-        if (!target.isFile() || target.length() != bytes.length) return true;
-        try {
-            return !Arrays.equals(bytes, readAll(target));
-        } catch (IOException e) {
-            return true;
-        }
+        return true;
     }
 
     private static void installDaemons(Context c, File root) {

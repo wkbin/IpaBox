@@ -55,8 +55,6 @@ public final class ContainerActivity extends Activity {
     private AudioLink sound;
     private HapticLink haptics;
     private CameraLink camera;
-    private android.media.AudioManager audio;
-    private boolean ringerRegistered;
     private Thread bootWatch;
     private PanelView panel;
     private HomeReady homeReady;
@@ -122,8 +120,6 @@ public final class ContainerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 28) configureDisplayCutout();
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-
-        audio = getSystemService(android.media.AudioManager.class);
 
         panel = new PanelView(this);
         link = new PanelLink(panel, this);
@@ -426,31 +422,13 @@ public final class ContainerActivity extends Activity {
         }, "boot").start();
         haptics = HapticLink.open(this);
         VolumeSync.setForeground(this, true);
-        android.content.IntentFilter ringerFilter = new android.content.IntentFilter(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(ringerMode, ringerFilter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(ringerMode, ringerFilter);
-        }
-        ringerRegistered = true;
-        if (audio != null) {
-            startLink.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
-        }
+        startLink.ringer(true);
         try {
             camera = new CameraLink(this);
         } catch (java.io.IOException e) {
             Log.w("IpaBoxCamera", "Cannot serve camera", e);
         }
     }
-
-    private final android.content.BroadcastReceiver ringerMode = new android.content.BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            if (audio != null && link != null) {
-                link.ringer(audio.getRingerMode() == android.media.AudioManager.RINGER_MODE_NORMAL);
-            }
-        }
-    };
 
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
@@ -488,10 +466,6 @@ public final class ContainerActivity extends Activity {
         if (haptics != null) {
             haptics.close();
             haptics = null;
-        }
-        if (ringerRegistered) {
-            try { unregisterReceiver(ringerMode); } catch (IllegalArgumentException ignored) { }
-            ringerRegistered = false;
         }
         VolumeSync.setForeground(this, false);
         fpsHandler.removeCallbacks(fpsTick);
