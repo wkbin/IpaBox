@@ -143,6 +143,16 @@
     <string name="first_boot_body">First container initialization builds the app registry in about a minute.\n\n• Once booted, use IpaBox home to import and launch IPA apps.\n• Android\'s left-edge swipe works inside apps; backing out returns to IpaBox while keeping the container warm.</string>
     <string name="first_boot_start">Open IpaBox</string>
     <string name="first_boot_no_firmware">Runtime is not installed yet.</string>
+    <string name="first_boot_init_start">Initialize &amp; Open IpaBox</string>
+    <string name="first_boot_init_running_title">Initializing iOS Container…</string>
+    <string name="first_boot_init_booting">Starting kernel &amp; Vulkan GPU runtime…</string>
+    <string name="first_boot_init_building">Building iOS app registry &amp; services in background…</string>
+    <string name="first_boot_init_elapsed">Elapsed %1$d s · usually takes ~45–60 s</string>
+    <string name="first_boot_init_done">First-time container initialization complete.</string>
+    <string name="first_boot_init_failed">Container failed to start during initialization. Check logs or retry.</string>
+    <string name="first_boot_init_timeout">Initialization is taking longer than expected. You can retry or enter IpaBox now.</string>
+    <string name="first_boot_init_retry">Retry initialization</string>
+    <string name="first_boot_init_skip">Enter IpaBox anyway</string>
 
     <string name="minutes">%1$d min</string>
     <string name="hours_minutes">%1$d h %2$d min</string>

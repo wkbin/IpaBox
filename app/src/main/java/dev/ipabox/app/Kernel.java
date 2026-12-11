@@ -25,6 +25,7 @@ final class Kernel {
     private static final String TAG = "IpaBox";
     private static final long HOST_EXIT_MS = 3000;
     private static Process process;
+    private static volatile boolean bootedWithGpu;
 
     enum State { NO_FIRMWARE, RUNNING, FAILED }
 
@@ -42,14 +43,39 @@ final class Kernel {
         return (process != null && process.isAlive()) || panelAnswers();
     }
 
+    static boolean isGpuHostRunning() {
+        File[] entries = new File("/proc").listFiles();
+        if (entries == null) return false;
+        int self = android.os.Process.myPid();
+        for (File e : entries) {
+            int pid;
+            try {
+                pid = Integer.parseInt(e.getName());
+            } catch (NumberFormatException x) {
+                continue;
+            }
+            if (pid == self) continue;
+            try {
+                String exe = Os.readlink("/proc/" + pid + "/exe");
+                if (exe.endsWith("/" + GpuHost.HOST)) return true;
+            } catch (ErrnoException ignored) { }
+        }
+        return false;
+    }
+
+    static boolean isHealthy(Context c) {
+        if (!isRunning()) return false;
+        boolean expectGpu = bootedWithGpu
+                || (ContainerSettings.isGpuEnabled(c)
+                    && new File(c.getApplicationInfo().nativeLibraryDir, GpuHost.HOST).exists()
+                    && !new File(home(c), "no-gpu").exists());
+        return !expectGpu || isGpuHostRunning();
+    }
+
     static synchronized State boot(Context c) {
         if (!hasFirmware(c)) return State.NO_FIRMWARE;
         boolean daemonUpdateNeeded = GuestFiles.needsDaemonUpdate(c, new File(home(c), "root"));
-        if (!daemonUpdateNeeded && process != null && process.isAlive()) {
-            if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
-            return State.RUNNING;
-        }
-        if (!daemonUpdateNeeded && panelAnswers()) {
+        if (!daemonUpdateNeeded && isHealthy(c)) {
             if (ContainerSettings.isKeepAliveEnabled(c)) ContainerKeepAliveService.start(c);
             return State.RUNNING;
         }
@@ -69,6 +95,7 @@ final class Kernel {
         cmd.add(BatteryLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));
         List<String> gpu = GpuHost.start(c, home);
+        bootedWithGpu = !gpu.isEmpty();
         cmd.addAll(gpu);
         if (gpu.isEmpty()) {
             cmd.add("--guest-env");
@@ -108,6 +135,15 @@ final class Kernel {
         ContainerKeepAliveService.stopRunningInstance();
         killAll();
         process = null;
+        bootedWithGpu = false;
+    }
+
+    static synchronized void shutdown(Context c) {
+        shutdown();
+        HomeReady.forget(c);
+        ContainerBridge.clearPendingLaunchCommands(c);
+        ContainerBridge.clearLastLaunchResult(c);
+        ContainerBridge.clearForegroundState(c);
     }
 
     private static boolean panelAnswers() {

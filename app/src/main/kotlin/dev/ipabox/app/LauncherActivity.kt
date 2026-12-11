@@ -2,11 +2,13 @@
 
 package dev.ipabox.app
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -401,6 +403,19 @@ private fun LauncherScreen(
         activity.handleIpaInstall(inst)
     }
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    fun ensureKeepAliveNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContainerSettings.isKeepAliveEnabled(appContext) &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -446,12 +461,16 @@ private fun LauncherScreen(
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ContainerStatusCard(
                     state = state,
-                    onImportIpa = { pickIpaLauncher.launch(arrayOf("*/*")) },
+                    onImportIpa = {
+                        ensureKeepAliveNotificationPermission()
+                        pickIpaLauncher.launch(arrayOf("*/*"))
+                    },
                     onInstallUrl = {
                         otaInitialUrl = ""
                         showOtaDialog = true
                     },
                     onStartContainer = {
+                        ensureKeepAliveNotificationPermission()
                         Toast.makeText(context, R.string.container_starting, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
                             val result = Kernel.boot(appContext)
@@ -465,7 +484,7 @@ private fun LauncherScreen(
                     onStopContainer = {
                         Toast.makeText(context, R.string.container_stopping, Toast.LENGTH_SHORT).show()
                         scope.launch(Dispatchers.IO) {
-                            Kernel.shutdown()
+                            Kernel.shutdown(appContext)
                             withContext(Dispatchers.Main) { onTriggerRefresh() }
                         }
                     },

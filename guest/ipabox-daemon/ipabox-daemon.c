@@ -77,6 +77,8 @@ extern int close(int fd);
 extern void* dlopen(const char* path, int mode);
 extern void* dlsym(void* handle, const char* symbol);
 extern int* __error(void);
+extern void free(void* ptr);
+extern void* malloc(size_t size);
 extern int memcmp(const void* s1, const void* s2, size_t n);
 extern void* memcpy(void* dst, const void* src, size_t n);
 extern void* memset(void* b, int c, size_t len);
@@ -138,8 +140,13 @@ static volatile int g_fbs_ok = 0;
 static char g_fbs_err[160];
 
 static volatile uint32_t g_watch_gen = 0;
-static char g_watch_bundle[256];
+static volatile int g_fbs_init_lock = 0;
 static void* g_fbs_monitor = NULL;
+
+struct watch_ctx {
+  uint32_t gen;
+  char bundle[256];
+};
 
 static void log_msg(const char* fmt, ...) {
   char buf[1024];
@@ -510,12 +517,24 @@ static int query_frontmost_bundle(char* out, size_t cap) {
   if (cap > 0) out[0] = '\0';
   load_fbs_framework();
   if (!g_fbs_monitor) {
-    void* mon_cls = cls_named("FBSDisplayLayoutMonitor");
-    void* cfg_cls = cls_named("FBSDisplayLayoutMonitorConfiguration");
-    if (mon_cls && cfg_cls) {
-      void* cfg = msg0(cfg_cls, "configurationForDefaultMainDisplayMonitor");
-      if (cfg) g_fbs_monitor = msg1(mon_cls, "monitorWithConfiguration:", cfg);
+    while (__sync_lock_test_and_set(&g_fbs_init_lock, 1) != 0) {
+      usleep(1000);
     }
+    if (!g_fbs_monitor) {
+      void* mon_cls = cls_named("FBSDisplayLayoutMonitor");
+      void* cfg_cls = cls_named("FBSDisplayLayoutMonitorConfiguration");
+      if (mon_cls && cfg_cls) {
+        void* cfg = msg0(cfg_cls, "configurationForDefaultMainDisplayMonitor");
+        if (cfg) {
+          void* mon = msg1(mon_cls, "monitorWithConfiguration:", cfg);
+          if (mon) {
+            msg0(mon, "retain");
+            g_fbs_monitor = mon;
+          }
+        }
+      }
+    }
+    __sync_lock_release(&g_fbs_init_lock);
   }
   if (g_fbs_monitor) {
     void* layout = msg0(g_fbs_monitor, "currentLayout");
@@ -563,9 +582,15 @@ static int query_frontmost_bundle(char* out, size_t cap) {
 }
 
 static void foreground_watch_work(void* ctx) {
-  uint32_t my_gen = (uint32_t)(uintptr_t)ctx;
+  struct watch_ctx* w = (struct watch_ctx*)ctx;
+  uint32_t my_gen = w ? w->gen : 0;
   char target[256];
-  snprintf(target, sizeof target, "%s", g_watch_bundle);
+  if (w) {
+    snprintf(target, sizeof target, "%s", w->bundle);
+    free(w);
+  } else {
+    target[0] = '\0';
+  }
   if (!target[0]) return;
 
   long elapsed_ms = 0;
@@ -603,7 +628,7 @@ static void foreground_watch_work(void* ctx) {
         write_foreground("EXITED", target, ms_buf);
         return;
       }
-      if (!seen_fg && elapsed_ms >= 5000 && sb_streak >= 3) {
+      if (!seen_fg && elapsed_ms >= 12000 && sb_streak >= 3) {
         char ms_buf[32];
         snprintf(ms_buf, sizeof ms_buf, "%ld", elapsed_ms);
         log_msg("app failed to enter foreground: %s (%ld ms)", target, elapsed_ms);
@@ -621,11 +646,14 @@ static void foreground_watch_work(void* ctx) {
 }
 
 static void start_foreground_watch(const char* bundle_id) {
-  snprintf(g_watch_bundle, sizeof g_watch_bundle, "%s", bundle_id);
   uint32_t gen = ++g_watch_gen;
+  struct watch_ctx* w = (struct watch_ctx*)malloc(sizeof *w);
+  if (!w) return;
+  w->gen = gen;
+  snprintf(w->bundle, sizeof w->bundle, "%s", bundle_id);
   write_foreground("LAUNCHING", bundle_id, "0");
   void* q = dispatch_get_global_queue(DARWIN_QOS_CLASS_USER_INITIATED, 0);
-  dispatch_async_f(q, (void*)(uintptr_t)gen, foreground_watch_work);
+  dispatch_async_f(q, w, foreground_watch_work);
 }
 
 static void (^const kFbsCompletion)(void*, void*) = ^(void* process, void* error) {
@@ -690,7 +718,7 @@ static bool try_open_with_sbs(const char* bundle_id) {
 }
 
 static void launch_bundle_id(const char* bundle_id) {
-  for (int i = 0; i < 300 && !g_home_ready && access(kHomeReady, DARWIN_F_OK) != 0; ++i) {
+  for (int i = 0; i < 600 && !g_home_ready && access(kHomeReady, DARWIN_F_OK) != 0; ++i) {
     usleep(100000);
   }
   void* ws = msg0(cls_named("LSApplicationWorkspace"), "defaultWorkspace");
@@ -699,21 +727,24 @@ static void launch_bundle_id(const char* bundle_id) {
     scan_inbox();
   }
 
-  if (try_open_with_ls(bundle_id)) {
-    write_last_launch("OK", bundle_id, "ls");
-    start_foreground_watch(bundle_id);
-    return;
-  }
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt > 0) usleep(1000000);
+    if (try_open_with_ls(bundle_id)) {
+      write_last_launch("OK", bundle_id, "ls");
+      start_foreground_watch(bundle_id);
+      return;
+    }
 
-  int fbs_avail = 0;
-  if (try_open_with_fbs(bundle_id, &fbs_avail)) {
-    write_last_launch("OK", bundle_id, "fbs");
-    start_foreground_watch(bundle_id);
-    return;
-  }
-  if (fbs_avail) {
-    write_last_launch("FAIL", bundle_id, g_fbs_err[0] ? g_fbs_err : "fbs_failed");
-    return;
+    int fbs_avail = 0;
+    if (try_open_with_fbs(bundle_id, &fbs_avail)) {
+      write_last_launch("OK", bundle_id, "fbs");
+      start_foreground_watch(bundle_id);
+      return;
+    }
+    if (fbs_avail && attempt == 1) {
+      write_last_launch("FAIL", bundle_id, g_fbs_err[0] ? g_fbs_err : "fbs_failed");
+      return;
+    }
   }
 
   if (try_open_with_sbs(bundle_id)) {
@@ -831,8 +862,14 @@ static void control_watcher_work(void* ctx) {
     char buf[64];
     if (cfd < 0) {
       sleep(2);
-    } else if (read(cfd, buf, sizeof buf) < 0 && *__error() != DARWIN_EINTR) {
-      break;
+      cfd = open_wake_fifo(kControlWake);
+    } else {
+      long nr = read(cfd, buf, sizeof buf);
+      if (nr <= 0 && (nr == 0 || *__error() != DARWIN_EINTR)) {
+        close(cfd);
+        sleep(1);
+        cfd = open_wake_fifo(kControlWake);
+      }
     }
   }
 }

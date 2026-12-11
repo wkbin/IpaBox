@@ -413,7 +413,7 @@ public final class ContainerActivity extends Activity {
                 finish();
                 return;
             }
-            if (launchDispatchedAtMs > 0 && SystemClock.uptimeMillis() - launchDispatchedAtMs >= 4500L) {
+            if (launchDispatchedAtMs > 0 && SystemClock.uptimeMillis() - launchDispatchedAtMs >= 8000L) {
                 fadeOutLaunchOverlay();
                 return;
             }

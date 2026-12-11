@@ -22,6 +22,10 @@ final class HomeReady {
         new File(dir(c), NAME).delete();
     }
 
+    static boolean isReady(Context c) {
+        return new File(dir(c), NAME).exists();
+    }
+
     private final File dir;
     private final PanelView panel;
     private final Runnable onReadyCallback;

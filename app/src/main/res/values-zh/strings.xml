@@ -140,9 +140,19 @@
     <string name="firmware_delete">删除下载包</string>
 
     <string name="first_boot_title">准备就绪</string>
-    <string name="first_boot_body">首次进入容器会花约 1 分钟构建应用注册库。\n\n• 之后在 IpaBox 主页即可直接导入、管理和启动 IPA 应用。\n• 运行时左边缘右滑为 iOS 返回手势，正常退出可回到 IpaBox 主页并保持容器常驻。</string>
+    <string name="first_boot_body">首次进入容器会花约 1 分钟在后台构建应用注册库。\n\n• 初始化完成后，即可在 IpaBox 主页直接导入、管理和直启 IPA 应用。\n• 运行时左边缘右滑为 iOS 返回手势，正常退出可回到 IpaBox 主页并保持容器常驻。</string>
     <string name="first_boot_start">进入 IpaBox</string>
     <string name="first_boot_no_firmware">运行时尚未安装。</string>
+    <string name="first_boot_init_start">开始首次初始化</string>
+    <string name="first_boot_init_running_title">正在首次初始化 iOS 容器…</string>
+    <string name="first_boot_init_booting">正在启动内核与 Vulkan GPU 运行时…</string>
+    <string name="first_boot_init_building">正在后台构建 iOS 应用注册库与系统服务…</string>
+    <string name="first_boot_init_elapsed">已耗时 %1$d 秒 · 通常需要约 45～60 秒</string>
+    <string name="first_boot_init_done">容器首次初始化已完成，可以直接导入和运行 IPA。</string>
+    <string name="first_boot_init_failed">初始化期间容器未能正常启动，可重试或稍后在设置中分享日志。</string>
+    <string name="first_boot_init_timeout">初始化耗时超出预期，你可以重试或先进入主页。</string>
+    <string name="first_boot_init_retry">重试初始化</string>
+    <string name="first_boot_init_skip">先进入主页</string>
 
     <string name="minutes">%1$d 分钟</string>
     <string name="hours_minutes">%1$d 小时 %2$d 分钟</string>
@@ -247,4 +257,9 @@
     <string name="ota_trust_and_retry">信任并重试</string>
     <string name="ota_tls_untrusted_hint">该 HTTPS 服务证书未被系统信任（内网分发服务器常见）。勾选上方信任选项或点击“信任并重试”即可直接安装，无需安装系统 CA 证书。</string>
     <string name="ota_failed">安装失败：%1$s</string>
+    <string name="launching_app">正在启动 %1$s…</string>
+    <string name="launching_app_hint">正在 iOS 容器中拉起应用</string>
+    <string name="direct_launch_failed">直启 %1$s 失败（%2$s），可在容器内手动打开。</string>
+    <string name="app_exited_unexpectedly">%1$s 已意外退出。</string>
+    <string name="app_crashed_on_launch">%1$s 启动时闪退，可在「设置 → 分享诊断日志」中查看原因。</string>
 </resources>

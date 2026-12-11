@@ -2,6 +2,7 @@
 
 package dev.ipabox.app
 
+import android.app.Activity
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -12,8 +13,11 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -59,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +81,7 @@ import dev.ipabox.app.ui.theme.htmlStringResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -183,6 +189,8 @@ class SetupActivity : ComponentActivity() {
 
 private enum class CheckTone { OK, WARNING, ERROR }
 
+private enum class FirstBootInitState { IDLE, RUNNING, DONE, FAILED, TIMEOUT }
+
 private data class FirmwareUiState(
     val hasFirmware: Boolean,
     val localRunning: Boolean,
@@ -265,6 +273,7 @@ private fun SetupScreen(
     val activity = context as SetupActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     var resumeTick by remember { mutableIntStateOf(0) }
     var manualRefreshTick by remember { mutableIntStateOf(0) }
@@ -272,6 +281,26 @@ private fun SetupScreen(
     var copiedAdb by remember { mutableStateOf(false) }
     var backgroundUi by remember { mutableStateOf(snapshotBackground(appContext)) }
     var firmwareUi by remember { mutableStateOf(snapshotFirmware(appContext)) }
+    var firstBootInitState by remember { mutableStateOf(FirstBootInitState.IDLE) }
+    var firstBootElapsedSec by remember { mutableIntStateOf(0) }
+    var firstBootIconReady by remember { mutableStateOf(false) }
+    var firstBootNeeded by remember { mutableStateOf(true) }
+    var firstBootAttempt by remember { mutableIntStateOf(0) }
+    val firstBootRunning = step == SetupActivity.Step.FIRST_BOOT && firstBootInitState == FirstBootInitState.RUNNING
+
+    BackHandler(enabled = firstBootRunning) { }
+
+    DisposableEffect(firstBootRunning) {
+        val window = (context as? Activity)?.window
+        if (firstBootRunning) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (firstBootRunning) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -302,7 +331,52 @@ private fun SetupScreen(
                 delay(300)
             }
         } else if (step == SetupActivity.Step.FIRST_BOOT) {
-            firmwareUi = withContext(Dispatchers.IO) { snapshotFirmware(appContext) }
+            val (fw, needed) = withContext(Dispatchers.IO) {
+                snapshotFirmware(appContext) to Setup.firstBoot(appContext)
+            }
+            firmwareUi = fw
+            firstBootNeeded = needed
+            if (!needed && firstBootInitState == FirstBootInitState.IDLE) {
+                firstBootInitState = FirstBootInitState.DONE
+            }
+        }
+    }
+
+    LaunchedEffect(step, firstBootInitState, firstBootAttempt) {
+        if (step != SetupActivity.Step.FIRST_BOOT || firstBootInitState != FirstBootInitState.RUNNING) {
+            return@LaunchedEffect
+        }
+        firstBootElapsedSec = 0
+        firstBootIconReady = false
+        val bootState = withContext(Dispatchers.IO) { Kernel.boot(appContext) }
+        if (bootState != Kernel.State.RUNNING) {
+            firstBootInitState = FirstBootInitState.FAILED
+            return@LaunchedEffect
+        }
+        val startMs = SystemClock.uptimeMillis()
+        while (isActive) {
+            val elapsedSec = ((SystemClock.uptimeMillis() - startMs) / 1000L).toInt()
+            firstBootElapsedSec = elapsedSec
+            val (iconReady, homeReady, running) = withContext(Dispatchers.IO) {
+                Triple(!Setup.firstBoot(appContext), HomeReady.isReady(appContext), Kernel.isRunning())
+            }
+            firstBootIconReady = iconReady
+            if (iconReady && homeReady) {
+                firstBootNeeded = false
+                firstBootInitState = FirstBootInitState.DONE
+                delay(400)
+                onFinishSetup()
+                break
+            }
+            if (elapsedSec >= 5 && !running) {
+                firstBootInitState = FirstBootInitState.FAILED
+                break
+            }
+            if (elapsedSec >= 180) {
+                firstBootInitState = FirstBootInitState.TIMEOUT
+                break
+            }
+            delay(500)
         }
     }
 
@@ -339,7 +413,10 @@ private fun SetupScreen(
         SetupActivity.Step.GPU -> gpuResult != null
         SetupActivity.Step.BACKGROUND -> backgroundUi.phantom != Setup.Phantom.ON
         SetupActivity.Step.FIRMWARE -> firmwareUi.hasFirmware
-        SetupActivity.Step.FIRST_BOOT -> firmwareUi.hasFirmware
+        SetupActivity.Step.FIRST_BOOT -> firmwareUi.hasFirmware &&
+            firstBootInitState != FirstBootInitState.RUNNING &&
+            firstBootInitState != FirstBootInitState.FAILED &&
+            firstBootInitState != FirstBootInitState.TIMEOUT
     }
 
     val totalSteps = SetupActivity.Step.entries.size - 1
@@ -354,7 +431,12 @@ private fun SetupScreen(
     }
     val nextLabel = when (step) {
         SetupActivity.Step.WELCOME -> stringResource(R.string.welcome_start)
-        SetupActivity.Step.FIRST_BOOT -> stringResource(R.string.first_boot_start)
+        SetupActivity.Step.FIRST_BOOT ->
+            if (firstBootNeeded && firstBootInitState == FirstBootInitState.IDLE) {
+                stringResource(R.string.first_boot_init_start)
+            } else {
+                stringResource(R.string.first_boot_start)
+            }
         else -> stringResource(R.string.next)
     }
 
@@ -401,9 +483,12 @@ private fun SetupScreen(
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                 ) {
                     if (stepIndex > 0) {
-                        TextButton(onClick = {
-                            onGoStep(SetupActivity.Step.entries[stepIndex - 1])
-                        }) {
+                        TextButton(
+                            enabled = !firstBootRunning,
+                            onClick = {
+                                onGoStep(SetupActivity.Step.entries[stepIndex - 1])
+                            },
+                        ) {
                             Text(stringResource(R.string.back))
                         }
                     } else {
@@ -414,7 +499,12 @@ private fun SetupScreen(
                         enabled = nextEnabled,
                         onClick = {
                             if (step == SetupActivity.Step.FIRST_BOOT) {
-                                onFinishSetup()
+                                if (firstBootNeeded && firstBootInitState == FirstBootInitState.IDLE) {
+                                    firstBootInitState = FirstBootInitState.RUNNING
+                                    firstBootAttempt++
+                                } else {
+                                    onFinishSetup()
+                                }
                             } else {
                                 onGoStep(SetupActivity.Step.entries[stepIndex + 1])
                             }
@@ -522,6 +612,76 @@ private fun SetupScreen(
                             detail = stringResource(R.string.first_boot_no_firmware),
                             tone = CheckTone.ERROR,
                         )
+                    } else {
+                        when (firstBootInitState) {
+                            FirstBootInitState.IDLE -> { }
+                            FirstBootInitState.RUNNING -> {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(16.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.first_boot_init_running_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        Text(
+                                            text = stringResource(
+                                                if (firstBootIconReady || firstBootElapsedSec >= 4) {
+                                                    R.string.first_boot_init_building
+                                                } else {
+                                                    R.string.first_boot_init_booting
+                                                },
+                                            ),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.first_boot_init_elapsed, firstBootElapsedSec),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            FirstBootInitState.DONE -> {
+                                StatusCheckRow(
+                                    label = stringResource(R.string.first_boot_title),
+                                    detail = stringResource(R.string.first_boot_init_done),
+                                    tone = CheckTone.OK,
+                                )
+                            }
+                            FirstBootInitState.FAILED, FirstBootInitState.TIMEOUT -> {
+                                val isTimeout = firstBootInitState == FirstBootInitState.TIMEOUT
+                                StatusCheckRow(
+                                    label = stringResource(R.string.first_boot_title),
+                                    detail = stringResource(
+                                        if (isTimeout) R.string.first_boot_init_timeout else R.string.first_boot_init_failed,
+                                    ),
+                                    tone = if (isTimeout) CheckTone.WARNING else CheckTone.ERROR,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            Kernel.shutdown()
+                                            withContext(Dispatchers.Main) {
+                                                firstBootInitState = FirstBootInitState.RUNNING
+                                                firstBootAttempt++
+                                            }
+                                        }
+                                    }) {
+                                        Text(stringResource(R.string.first_boot_init_retry))
+                                    }
+                                    OutlinedButton(onClick = onFinishSetup) {
+                                        Text(stringResource(R.string.first_boot_init_skip))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
