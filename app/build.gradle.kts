@@ -36,8 +36,8 @@ android {
         applicationId = "dev.ipabox.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 31
-        versionName = "0.7.2"
+        versionCode = 32
+        versionName = "0.7.3"
 
         ndk {
             abiFilters += "arm64-v8a"

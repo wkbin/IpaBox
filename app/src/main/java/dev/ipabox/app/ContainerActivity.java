@@ -4,8 +4,12 @@ package dev.ipabox.app;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -19,13 +23,13 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.window.BackEvent;
@@ -658,6 +662,15 @@ public final class ContainerActivity extends Activity {
 
         launchIconView = new ImageView(this);
         launchIconView.setVisibility(View.GONE);
+        launchIconView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        final float iconRadius = dp(19);
+        launchIconView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), iconRadius);
+            }
+        });
+        launchIconView.setClipToOutline(true);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(84), dp(84));
         ilp.bottomMargin = dp(20);
         center.addView(launchIconView, ilp);
@@ -682,9 +695,8 @@ public final class ContainerActivity extends Activity {
         slp.bottomMargin = dp(24);
         center.addView(subtitle, slp);
 
-        ProgressBar spinner = new ProgressBar(this);
-        spinner.setIndeterminate(true);
-        center.addView(spinner, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        CupertinoSpinnerView spinner = new CupertinoSpinnerView(this);
+        center.addView(spinner, new LinearLayout.LayoutParams(dp(30), dp(30)));
 
         overlay.addView(center, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -908,5 +920,100 @@ public final class ContainerActivity extends Activity {
 
     private int dp(float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    /**
+     * Classic 12-spoke Apple-style activity indicator that advances while attached and visible.
+     */
+    private static final class CupertinoSpinnerView extends View {
+        private static final int SPOKES = 12;
+        private static final long FRAME_DELAY_MS = 80L;
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int step;
+        private boolean animating;
+
+        private final Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (!animating) return;
+                step = (step + 1) % SPOKES;
+                invalidate();
+                postDelayed(this, FRAME_DELAY_MS);
+            }
+        };
+
+        CupertinoSpinnerView(Context context) {
+            super(context);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        private void updateAnimationState() {
+            boolean shouldRun = isAttachedToWindow()
+                    && getWindowVisibility() == View.VISIBLE
+                    && isShown();
+            if (shouldRun == animating) return;
+            animating = shouldRun;
+            removeCallbacks(tick);
+            if (shouldRun) {
+                postDelayed(tick, FRAME_DELAY_MS);
+            }
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            updateAnimationState();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            animating = false;
+            removeCallbacks(tick);
+            super.onDetachedFromWindow();
+        }
+
+        @Override
+        protected void onVisibilityChanged(View changedView, int visibility) {
+            super.onVisibilityChanged(changedView, visibility);
+            updateAnimationState();
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            super.onWindowVisibilityChanged(visibility);
+            updateAnimationState();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            int size = Math.min(w, h);
+            if (size <= 0) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float inner = size * 0.23f;
+            float outer = size * 0.45f;
+            paint.setStrokeWidth(Math.max(2f, size * 0.088f));
+
+            for (int i = 0; i < SPOKES; i++) {
+                int dist = (step - i + SPOKES) % SPOKES;
+                float fraction = 1f - (dist / (float) (SPOKES - 1));
+                int alpha = Math.round((0.18f + 0.82f * fraction * fraction) * 255f);
+                paint.setARGB(alpha, 0xEB, 0xEB, 0xF5);
+                double rad = Math.toRadians(i * (360.0 / SPOKES) - 90.0);
+                float cos = (float) Math.cos(rad);
+                float sin = (float) Math.sin(rad);
+                canvas.drawLine(
+                        cx + inner * cos,
+                        cy + inner * sin,
+                        cx + outer * cos,
+                        cy + outer * sin,
+                        paint
+                );
+            }
+        }
     }
 }
